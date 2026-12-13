@@ -14,6 +14,8 @@
 #include "../utils/proc.h"
 #include "tiny3d/tools/gltf_importer/src/parser.h"
 #include "../../n64/engine/include/renderer/material.h"
+#include "../n64/ccMapping.h"
+#include "../n64/libdragon.h"
 
 namespace fs = std::filesystem;
 
@@ -43,6 +45,21 @@ namespace
     AssetIdxLogScope(Build::SceneCtx &c, std::vector<std::pair<uint64_t, int64_t>> *log) : ctx{c} { ctx.assetIdxLog = log; }
     ~AssetIdxLogScope() { ctx.assetIdxLog = nullptr; }
   };
+
+  uint32_t getDrawFlags(const Project::Assets::Material &mat)
+  {
+    uint32_t flags = mat.drawFlags.value;
+    if(!mat.isCustom.value || !mat.ccSet.value)return flags;
+
+    constexpr uint32_t USER_FLAGS = T3D::FLAG_CULL_FRONT | T3D::FLAG_CULL_BACK | T3D::FLAG_NO_LIGHT;
+    flags = (flags & USER_FLAGS) | T3D::FLAG_DEPTH;
+
+    auto usage = N64::CC::getUsage(mat.cc.value);
+    if(usage.tex0 || usage.tex1)flags |= T3D::FLAG_TEXTURED;
+    if(usage.shade || mat.fogSet.value || mat.fogToAlpha.value)flags |= T3D::FLAG_SHADED;
+    return flags;
+  }
+
   bool matWriter(
     Build::SceneCtx &sceneCtx,
     std::shared_ptr<BinaryFile> f,
@@ -53,7 +70,7 @@ namespace
 
     auto posStart = f->getPos();
     f->write<uint32_t>(0); // set later
-    f->write<uint32_t>(mat.drawFlags.value);
+    f->write<uint32_t>(getDrawFlags(mat));
 
     int placeholders = 0;
     // Drop any placeholder past the runtime slot limit so it is built as a static texture
