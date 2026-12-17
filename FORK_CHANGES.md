@@ -255,6 +255,21 @@ dropped; blending comes only from draw layers or the per-material Blending toggl
 in `t3dmBuilder.cpp` (writes only the z-write bit, bit 24, for every non-None choice; z-read, bit 23, is never set;
 upstream has the same code).
 
+## 19. Material Depth override now sets depth read (2026-12-17)
+
+**Problem.** The model editor's per-material **Depth** override (None / Read / Write / Read+Write) stores two
+bits: bit 0 = read, bit 1 = write. The editor viewport decodes them that way, and the engine reads depth read
+from flag bit 23 and depth write from bit 24 (`Material::getZRead` / `getZWrite`). But `t3dmBuilder.cpp` wrote
+only `(zmode ? 1 : 0) << 24`, so in the ROM **Read** became write-only and **Read+Write** lost its depth test:
+the material looked right in the editor and drew through geometry in front of it on the N64.
+
+**Change.** `src/build/t3dmBuilder.cpp`: bit 0 of the setting goes to flag bit 23 (read), bit 1 to bit 24
+(write). Bit 23 was unused (AA 19-20, filter 21-22, persp 25, dither 26-29). Engine unchanged.
+
+**Effect on existing models.** Only materials with the Depth override switched on. Poke64 (2026-12-17 scan of
+218 models): none have material overrides saved, so nothing changes until someone sets one.
+
+Upstream has the same code; reported as HailToDodongo/pyrite64#364 (bug report only, no upstream PR).
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.
@@ -291,3 +306,4 @@ Project files written by this fork are the same format as upstream's, so a proje
 - [ ] `scene.addJSON({name:"bad", components:[{id:0}]})` from an editor script throws a JS error and the editor stays open.
 - [x] Open the Viridian Forest scene and look at the trail near the gatehouse (about 64-80 m from the origin): no fine stripes, and it matches the ROM.
 - [x] A Fast64 Transparent Decal material (Poke64 `tt_dirt_decal_xlu`) shows Z-Offset -64 in the model editor and draws flush on the ground in ares with no z-fighting.
+- [ ] A material with the Depth override set to Read+Write is hidden behind an opaque object in front of it in ares, as in the editor viewport.

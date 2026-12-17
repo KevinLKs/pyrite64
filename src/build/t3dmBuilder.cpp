@@ -171,7 +171,8 @@ namespace
     if(mat.zmodeSet.value) {
       flags |= P64::Renderer::Material::FLAG_ZMODE;
       flags |= P64::Renderer::Material::FLAG_OVERRIDE;
-      flags |= (mat.zmode.value ? 1 : 0) << 24;
+      flags |= (mat.zmode.value & 0b01) << 23; // depth read  (Material::getZRead)
+      flags |= ((mat.zmode.value >> 1) & 1) << 24; // depth write (Material::getZWrite)
     }
     if(mat.perspSet.value) {
       flags |= P64::Renderer::Material::FLAG_PERSP;
