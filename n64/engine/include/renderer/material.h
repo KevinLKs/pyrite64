@@ -210,6 +210,11 @@ namespace P64::Renderer
         return valFlags & 0b10;
       }
 
+      // lighting override set and turned off (editor: setLighting + lighting=false)
+      [[nodiscard]] constexpr bool isUnlit() const {
+        return (setMask & MASK_LIGHT) && !(valFlags & 0b100);
+      }
+
     public:
       MaterialInstance() = default;
       CLASS_NO_COPY_MOVE(MaterialInstance);

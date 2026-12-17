@@ -32,6 +32,8 @@ namespace Build
   void buildGlobalScripts(Project::Project &project, SceneCtx &sceneCtx);
 
   bool buildT3DMAssets(Project::Project &project, SceneCtx &sceneCtx);
+  // after an asset-list change: delete only the built models whose texture asset-indices moved
+  void invalidateModelsForAssetList(Project::Project &project, SceneCtx &sceneCtx);
   bool buildFontAssets(Project::Project &project, SceneCtx &sceneCtx);
   bool buildTextureAssets(Project::Project &project, SceneCtx &sceneCtx);
   bool buildAudioAssets(Project::Project &project, SceneCtx &sceneCtx);

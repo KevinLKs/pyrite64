@@ -171,7 +171,8 @@ bool Build::buildProject(const std::string &configPath)
     if(fileStr != oldFileStr)
     {
       Utils::Logger::log("Asset list changed, clean asset dependencies");
-      Utils::FS::delTypeRecursive(fsPath, ".t3dm");
+      // models embed texture asset-indices: only rebuild the ones whose indices moved (fork change)
+      invalidateModelsForAssetList(project, sceneCtx);
       Utils::FS::delTypeRecursive(fsPath, ".pf");
       fs::remove_all(fsDataPath);
       fs::create_directories(fsDataPath);

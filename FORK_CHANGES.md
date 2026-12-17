@@ -1,6 +1,6 @@
 # Pyrite64 Fork: Change Notes
 
-Last updated 2026-10-21.
+Last updated 2026-11-03.
 
 ## Overview
 
@@ -153,6 +153,108 @@ The Model field in the Model, Animated Model and Collision Mesh components now o
 | `src/editor/mcpBridge.cpp` | `stop()` now closes the connected client's socket instead of only calling `shutdown()` on it. Whichever side takes the handle out of `clientSock` closes it. | On Windows `shutdown()` does not wake a blocked `recv()`, so closing the editor with an MCP client connected hung in `join()` until Windows killed it ("Application Hang"). |
 | `src/editor/mcpBridge.cpp` | A request arriving during shutdown is refused right away, checked under the job lock. | Such a job could miss the shutdown cleanup and hold up closing for the full 30 s timeout. |
 
+## 11. MCP bridge: exact 64-bit IDs (2026-11-03)
+
+| File | Change | Why |
+| --- | --- | --- |
+| `src/editor/script/impl/sceneApi.cpp` | Data handed to editor scripts turns any integer outside JavaScript's exact range (more than 2^53) into a decimal string. Data coming back from a script turns a 16 to 20 digit decimal string that is too big for an exact double back into a `uint64`. Covers `fromJson()` (everything returned to JS), `readJsonArg()` (every patch: `setComponent`, `setConfig`, `setProps`...) and `scene.addJSON()`. | JS numbers are doubles. Texture, script, model and component UUIDs went through them rounded, so `texUUID` 14956386055176316953 came back as 14956386055176317000 and an assistant could not pick a texture or script for a slot. |
+
+Scripts now read these IDs as strings (for example `"14956386055176316953"`) and can pass them back as strings or numbers that are already exact. Smaller values, including object UUIDs (32-bit), are unchanged.
+
+## 12. Script fields: named dropdown (2026-12-03)
+
+`[[P64::Enum("0=Route 1, 1=Route 2")]]` on an integer script field shows a dropdown of the names in the inspector and stores the chosen value. Same `value=name` list syntax as `P64::Bitmask`. A stored value with no name shows as "N (unknown)". Combine with a name: `[[P64::Name("1 Area"), P64::Enum("...")]]`. Editor only; the ROM still gets the plain number.
+
+| File | Change |
+| --- | --- |
+| `src/utils/codeParser.h`, `.cpp` | New `Field::enumValues`, parsed from `P64::Enum` for integer fields. |
+| `src/project/component/types/compCode.cpp` | Draws the dropdown for fields with `enumValues`. |
+| `data/scripts/defaultObject.cpp`, `defaultObjectData.h` | Template comment documents the attribute. |
+
+## 13. Culled models get their BVH automatically (2026-12-08)
+
+A Model component with Culling on needs the model's BVH: the runtime asserts on it. A newly imported `.glb` starts with "Create BVH" off. Re-exporting a world under a new filename creates a new asset, so the BVH had to be switched back on by hand every time; forgetting it meant a broken ROM.
+
+The scene build now does it. When a culled Model component points at a model with "Create BVH" off, the build:
+- turns the setting on and saves the asset's `.conf`
+- deletes the old `.t3dm`
+- logs a warning that names the model and the object
+
+Scenes are built before models, so the same build converts the model with a BVH.
+
+| File | Change |
+| --- | --- |
+| `src/project/component/types/compModel.cpp` | `build()`: enables `gltfBVH`, saves the conf, removes the stale output, refreshes the asset's dirty state. Includes `utils/fs.h`. |
+
+## 14. scene.addJSON no longer crashes the editor on bad JSON (2026-12-09)
+
+`src/editor/script/impl/sceneApi.cpp`, `sceneAddJSON`: the object is now deserialized inside a try/catch. A malformed object (for example a component missing its `uuid` or fields) throws while loading. Before, that exception ended the whole editor (`0xc0000409` in ucrtbase), losing unsaved work. Now the script gets `addJSON: invalid object JSON (...)` and the editor keeps running.
+
+## 15. Editor preview no longer stripes textures past +-1024 texels (2026-12-09)
+
+`src/renderer/n64Mesh.cpp`, `N64Mesh::fromT3DM`: t3dm UVs are S10.5 int16 and wrap past +-1024 texels. On hardware the RSP builds texture slopes from 16-bit differences, so a triangle whose corners straddle the wrap still samples correctly. The preview shader interpolated the raw values instead, squeezing ~2000 texels into that one triangle: fine stripes on world-planar UV maps more than ~64 m from the origin (seen on the Viridian Forest trail). Each triangle's corners are now unwrapped relative to its first corner, as the RSP does, and moved back into int16 range by whole 512-texel steps, which is a multiple of every N64 texture repeat, mirrored ones included. Triangles that never cross the wrap are untouched. Preview only: the converter and the ROM are unchanged.
+
+## 16. Model textures are found by folder before a full scan (2026-12-13)
+
+`vendored/tiny3d/tools/gltf_importer/src/parser/materialParser.cpp`, `findTexture()`: when a model's texture was not next to its `.glb`, the importer walked all of `assets/` looking for a PNG with the same filename. It rebuilt that list for every missing texture, so a model using 30 shared textures walked the project 30 times (thousands of files each time), on project open and on every build. The first match won, so two PNGs with the same name picked one silently.
+
+The lookup order is now:
+
+1. Next to the model, with the name Blender wrote and then without a `.001` suffix. A name with no `.png` (a Blender image renamed to `vgym_stone.ci4`) is also tried with `.png` added; the old lookup never found those, so the material had no texture.
+2. For each folder from the model's folder up to `assets/`: `<folder>/textures/` and `<folder>/shared/textures/`. The closest folder wins, so an area can override a shared texture of the same name. For `assets/world/overworld/01_pallet_viridian/x.glb` this checks `01_pallet_viridian/textures/`, then `overworld/textures/` and `overworld/shared/textures/`, then `world/textures/` and `world/shared/textures/`, then `assets/textures/` and `assets/shared/textures/`.
+3. Anywhere under `assets/`, from one cached scan shared by all models. The scan is redone when a lookup misses and the cache is more than 3 seconds old, so textures added while the editor is open are still found. A match found this way prints a warning naming the model folder and the path used, and lists every candidate if the filename is not unique.
+
+Name matching is now case-insensitive (it was case-sensitive in the old scan). Paths found by steps 2 and 3 use forward slashes, like the old scan; the asset manager normalizes paths, so texture UUIDs still resolve. Converter output is unchanged when a texture is found: only where it is looked for changed.
+
+## 17. Adding an asset no longer rebuilds every model (2026-12-13)
+
+Before: any change to the asset list (an asset added, removed, moved or excluded) deleted every built `.t3dm`, so a single new texture reconverted every model in the project (about 10 minutes for Poke64).
+
+Why that was there: a built model stores its material textures as asset-table indices (`MaterialTex::build`), and adding an asset can shift those indices. This is the only place a `.t3dm` depends on the asset list.
+
+Now:
+- While a model is converted, every texture index lookup it makes is recorded (`SceneCtx::assetIdxLog`). After a successful conversion it is saved to `<project>/.p64cache/model_deps/<outPath>.deps`. That folder sits outside `filesystem/`, which is packed into the ROM, and outside `build/`, which is wiped on a list change.
+- When the asset list changes, `Build::invalidateModelsForAssetList` checks each built model and deletes it only if:
+  - it has no `.deps` file (built before this change, or a conversion that failed),
+  - the file is malformed, or
+  - any recorded index is different now.
+
+  Kept models are byte-identical to what a rebuild would produce, so the check is exact, not a heuristic.
+- Built `.t3dm` files that no longer belong to any model asset are deleted, as the old blanket delete did, so they aren't packed into the ROM.
+- Unchanged: `.pf` prefabs, scene data and the code build are still cleaned on a list change, since they are cheap and also store indices.
+- The first list change after updating still rebuilds every model once, because no `.deps` files exist yet.
+
+Files: `src/build/sceneContext.h`, `src/project/assets/material.cpp`, `src/build/t3dmBuilder.cpp`, `src/build/projectBuilder.{h,cpp}`.
+
+Tested on Poke64, 2026-12-13:
+- Adding a texture caused the one-time full rebuild: 217 models, 205 s.
+- Removing it again kept 34 models and rebuilt 183. Every rebuilt model came out different from before, so none was rebuilt needlessly.
+- The 34 kept models, force-reconverted afterwards, were byte-identical to the kept files.
+
+Limit: images are ordered in the asset table by **file name**, not folder. A new texture therefore shifts every image whose name sorts after it, and the saving depends on the new name. One near the end of the alphabet keeps almost every model; `buildtest_tmp` (a "b" name) kept only 34. Stable indices (new assets appended to the end) would remove this limit, but would change the runtime asset table layout.
+
+## 18. Fast64 decal materials get a depth offset (2026-12-17)
+
+**Problem.** Fast64's Decal render modes (Opaque Decal, Transparent Decal and the No-AA versions) were dropped
+on import: `Project::Assets::Material::fromT3D` copies no z-mode, and Pyrite has no decal z-mode at all. An
+overlay meant to sit on the ground either z-fought or had to be lifted a few cm, and the player's feet then sank
+into it (Poke64 transition test, seen in ares).
+
+**Change.** `src/project/assets/material.cpp`, `fromT3D`: a material whose imported render mode has
+`SOM_ZMODE_DECAL` gets Pyrite's existing Z-Offset (`depthOffsetSet`, `depthOffset = -0x40`, tiny3d's example
+value, `FAST64_DECAL_DEPTH_OFFSET`). The engine already applies it through `t3d_state_set_depth_offset`, so the
+N64 runtime is unchanged. tiny3d documents the depth offset as "an alternative to decals"; libdragon says
+ZMODE_DECAL "will never be bulletproof".
+
+**Effect on existing models.** Only materials with a Decal mode and no saved material override change. In
+Poke64 (2026-12-17 scan of 218 models): `water_foam` in `Area1_Pallet_Viridian.glb` and `tt_dirt_decal_xlu` in
+the transition test. Materials with a saved override keep it. Tune per material in the model editor (Z-Offset).
+
+**Not done (proposed, Kev to decide).** Importing Fast64's Transparent blend mode (`matT3D.blendMode` is also
+dropped; blending comes only from draw layers or the per-material Blending toggle), and the Depth override bug
+in `t3dmBuilder.cpp` (writes only the z-write bit, bit 24, for every non-None choice; z-read, bit 23, is never set;
+upstream has the same code).
+
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.
@@ -179,7 +281,13 @@ Project files written by this fork are the same format as upstream's, so a proje
 - [ ] Picker up arrow, breadcrumbs, search and drag-and-drop from the asset browser all work.
 - [ ] Model picker (Model, Animated Model, Collision Mesh): opens in the model's folder, thumbnails spin on hover, Ctrl+Z undoes a change.
 - [ ] Close the editor while an MCP client is connected: it exits right away.
+- [ ] MCP: `scene.getComponent` on a Model shows `texUUID` as a string, and setting it back through `setComponent` picks the right texture.
 - [ ] Build with nothing changed: logging starts immediately, "Project loaded" takes a few seconds at most, and the summary reads "0 converted".
 - [ ] Edit one `.glb` and build: only that model converts.
 - [ ] The ROM runs with models at the same scale as an upstream build.
+- [ ] A script field with `P64::Enum` shows a dropdown of names; picking one saves its number, Ctrl+Z undoes it.
 - [ ] Set a Material Instance slot to Texture with nothing picked: the inspector shows the red warning and the build stops with the object, slot and scene named.
+- [ ] Turn "Create BVH" off on a model used by a Model component with Culling on, then build: the log warns, the checkbox is on again, and the ROM runs.
+- [ ] `scene.addJSON({name:"bad", components:[{id:0}]})` from an editor script throws a JS error and the editor stays open.
+- [x] Open the Viridian Forest scene and look at the trail near the gatehouse (about 64-80 m from the origin): no fine stripes, and it matches the ROM.
+- [x] A Fast64 Transparent Decal material (Poke64 `tt_dirt_decal_xlu`) shows Z-Offset -64 in the model editor and draws flush on the ground in ares with no z-fighting.

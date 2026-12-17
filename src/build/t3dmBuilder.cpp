@@ -5,6 +5,8 @@
 #include "projectBuilder.h"
 #include "../utils/string.h"
 #include <filesystem>
+#include <unordered_set>
+#include <cctype>
 
 #include "../utils/binaryFile.h"
 #include "../utils/fs.h"
@@ -17,6 +19,30 @@ namespace fs = std::filesystem;
 
 namespace
 {
+  // Where a model's asset-index dependencies are kept. Outside filesystem/ (packed whole into
+  // the ROM) and build/ (wiped when the asset list changes).
+  fs::path modelDepsPath(const fs::path &projectPath, const std::string &outPath)
+  {
+    return projectPath / ".p64cache" / "model_deps" / (outPath + ".deps");
+  }
+
+  constexpr const char* MODEL_DEPS_HEADER = "p64-model-deps 1";
+
+  std::string trimWs(const std::string &str)
+  {
+    auto start = str.find_first_not_of(" \t\r\n");
+    if(start == std::string::npos)return "";
+    auto end = str.find_last_not_of(" \t\r\n");
+    return str.substr(start, end - start + 1);
+  }
+
+  // Resets the recorder even when a conversion throws.
+  struct AssetIdxLogScope
+  {
+    Build::SceneCtx &ctx;
+    AssetIdxLogScope(Build::SceneCtx &c, std::vector<std::pair<uint64_t, int64_t>> *log) : ctx{c} { ctx.assetIdxLog = log; }
+    ~AssetIdxLogScope() { ctx.assetIdxLog = nullptr; }
+  };
   bool matWriter(
     Build::SceneCtx &sceneCtx,
     std::shared_ptr<BinaryFile> f,
@@ -270,7 +296,16 @@ bool Build::buildT3DMAssets(Project::Project &project, SceneCtx &sceneCtx)
         throw std::runtime_error("Missing material: " + material.name);
       };
 
-      T3DM::writeT3DM(config, t3dm, t3dmPath.string().c_str());
+      // drop the old dependency list first: if this conversion fails, the model must not look up to date
+      auto depsPath = modelDepsPath(projectPath, listed.outPath);
+      std::error_code depsEc{};
+      fs::remove(depsPath, depsEc);
+
+      std::vector<std::pair<uint64_t, int64_t>> idxLog{};
+      {
+        AssetIdxLogScope logScope{sceneCtx, &idxLog};
+        T3DM::writeT3DM(config, t3dm, t3dmPath.string().c_str());
+      }
 
       int compr = (int)model.conf.compression - 1;
       if(compr < 0)compr = 1; // @TODO: pull default compression level
@@ -282,6 +317,13 @@ bool Build::buildT3DMAssets(Project::Project &project, SceneCtx &sceneCtx)
       if(!sceneCtx.toolchain.runCmdSyncLogged(cmd)) {
         return false;
       }
+
+      std::string deps = std::string{MODEL_DEPS_HEADER} + "\n";
+      for(auto &[uuid, idx] : idxLog) {
+        deps += std::to_string(uuid) + " " + std::to_string(idx) + "\n";
+      }
+      fs::create_directories(depsPath.parent_path(), depsEc);
+      Utils::FS::saveTextFile(depsPath, deps);
     }
 
     // search for all files containing *.sdata
@@ -305,4 +347,83 @@ bool Build::buildT3DMAssets(Project::Project &project, SceneCtx &sceneCtx)
   Utils::Logger::log("3D models: " + std::to_string(converted) + " converted, "
     + std::to_string(models.size() - converted) + " up to date");
   return true;
+}
+
+void Build::invalidateModelsForAssetList(Project::Project &project, SceneCtx &sceneCtx)
+{
+  // A built model stores its textures as asset-table indices, so when the asset list changes a model
+  // is only still valid if every index it looked up is unchanged. Each conversion records those
+  // lookups (see modelDepsPath); a model with no record, a malformed one, or any moved index is
+  // deleted here so the normal up-to-date check rebuilds it.
+  auto &models = project.getAssets().getTypeEntries(Project::FileType::MODEL_3D);
+  auto projectPath = fs::path{project.getPath()};
+
+  auto pathKey = [](const fs::path &p) {
+    auto str = fs::absolute(p).lexically_normal().generic_string();
+    for(auto &c : str)c = (char)std::tolower((unsigned char)c);
+    return str;
+  };
+
+  // built models whose source is gone (removed, moved or excluded) would still be packed into the ROM
+  std::unordered_set<std::string> modelOutputs{};
+  for(auto &listed : models) {
+    if(!listed.outPath.empty())modelOutputs.insert(pathKey(projectPath / listed.outPath));
+  }
+  size_t orphans = 0;
+  {
+    std::error_code ec{};
+    std::vector<fs::path> toRemove{};
+    for(const auto &entry : fs::recursive_directory_iterator(projectPath / "filesystem", ec)) {
+      if(entry.is_regular_file() && entry.path().extension() == ".t3dm" && !modelOutputs.contains(pathKey(entry.path()))) {
+        toRemove.push_back(entry.path());
+      }
+    }
+    for(auto &path : toRemove) {
+      fs::remove(path, ec);
+      ++orphans;
+    }
+  }
+
+  size_t kept = 0, rebuilt = 0;
+  for(auto &listed : models)
+  {
+    if(listed.outPath.empty())continue;
+    auto t3dmPath = projectPath / listed.outPath;
+    if(!fs::exists(t3dmPath))continue; // will be built anyway
+
+    bool valid = false;
+    auto depsPath = modelDepsPath(projectPath, listed.outPath);
+    if(fs::exists(depsPath))
+    {
+      auto lines = Utils::splitString(Utils::FS::loadTextFile(depsPath), '\n');
+      valid = !lines.empty() && trimWs(lines[0]) == MODEL_DEPS_HEADER;
+      for(size_t i=1; valid && i<lines.size(); ++i)
+      {
+        auto line = trimWs(lines[i]);
+        if(line.empty())continue;
+        auto space = line.find(' ');
+        if(space == std::string::npos) { valid = false; break; }
+        try {
+          uint64_t uuid = std::stoull(line.substr(0, space));
+          int64_t idx = std::stoll(line.substr(space + 1));
+          auto it = sceneCtx.assetUUIDToIdx.find(uuid);
+          int64_t idxNow = it == sceneCtx.assetUUIDToIdx.end() ? -1 : (int64_t)it->second;
+          if(idxNow != idx)valid = false;
+        } catch(...) {
+          valid = false;
+        }
+      }
+    }
+
+    if(valid) {
+      ++kept;
+    } else {
+      std::error_code ec{};
+      fs::remove(t3dmPath, ec);
+      ++rebuilt;
+    }
+  }
+
+  Utils::Logger::log("Asset list changed: " + std::to_string(kept) + " models keep their asset indices, "
+    + std::to_string(rebuilt) + " will be rebuilt, " + std::to_string(orphans) + " unused removed");
 }

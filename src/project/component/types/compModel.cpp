@@ -9,6 +9,7 @@
 #include "../../../utils/jsonBuilder.h"
 #include "../../../utils/binaryFile.h"
 #include "../../../utils/logger.h"
+#include "../../../utils/fs.h"
 #include "../../assetManager.h"
 #include "../../../editor/pages/parts/viewport3D.h"
 #include "../../../renderer/scene.h"
@@ -99,6 +100,24 @@ namespace Project::Component::Model
       }
       error += "\nModel-UUID: " + std::to_string(data.model.value);
       throw std::runtime_error(error);
+    }
+
+    // Culling needs the model's BVH (the runtime asserts on it). A newly
+    // imported model (e.g. a re-exported world .glb under a new filename)
+    // starts with "Create BVH" off, so turn it on here instead of shipping a
+    // ROM that crashes or draws everything. Scenes are built before models,
+    // so deleting the stale .t3dm makes this same build convert it with a BVH.
+    if (data.culling.resolve(obj) && !t3dm->conf.gltfBVH) {
+      t3dm->conf.gltfBVH = true;
+      Utils::FS::saveTextFile(t3dm->path + ".conf", t3dm->conf.serialize());
+      if (!t3dm->outPath.empty()) {
+        std::error_code ec{};
+        fs::remove(fs::path{ctx.project->getPath()} / t3dm->outPath, ec);
+      }
+      ctx.project->getAssets().markAssetMetaDirty(t3dm->getUUID());
+      Utils::Logger::log("Model '" + t3dm->name + "' is culled by object '" + obj.name
+        + "' but had 'Create BVH' off: turned it on and queued a reconvert.",
+        Utils::Logger::LEVEL_WARN);
     }
 
     auto &meshes = data.filter.filterT3DM(t3dm->model.t3dm.models, obj, true);

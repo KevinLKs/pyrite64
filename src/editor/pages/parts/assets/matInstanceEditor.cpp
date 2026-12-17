@@ -81,7 +81,7 @@ void Editor::MatInstanceEditor::draw(
   {
     ImTable::addObjProp("Fres-Color", matInst.fresnelColor);
   }
-  // ImTable::addObjProp("Lighting", data.material.lighting, &data.material.setLighting);
+  ImTable::addObjProp("Lighting", matInst.lighting, &matInst.setLighting);
 
   ImTable::end();
 }

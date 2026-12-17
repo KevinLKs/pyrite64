@@ -6,6 +6,7 @@
 #include "../utils/logger.h"
 #include "json.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
   #ifndef WIN32_LEAN_AND_MEAN
@@ -53,8 +55,24 @@ namespace
   std::thread netThread{};
   std::atomic_bool running{false};
   std::atomic<SocketT> listenSock{INVALID_SOCK};
-  std::atomic<SocketT> clientSock{INVALID_SOCK};
+  std::mutex clientMutex{};
+  std::vector<SocketT> clientSocks{};
+  std::atomic<int> activeClients{0};
   int port{0};
+
+  void closeAndForgetClient(SocketT s)
+  {
+    bool owned = false;
+    {
+      std::lock_guard lock{clientMutex};
+      auto it = std::find(clientSocks.begin(), clientSocks.end(), s);
+      if(it != clientSocks.end()) {
+        clientSocks.erase(it);
+        owned = true;
+      }
+    }
+    if(owned)closeSock(s);
+  }
 
   bool sendAll(SocketT s, const std::string &data)
   {
@@ -141,10 +159,20 @@ namespace
       socklen_t addrLen = sizeof(addr);
       SocketT s = ::accept(listenSock, (sockaddr*)&addr, &addrLen);
       if(s == INVALID_SOCK)continue; // stop() closes the listen socket to break out
-      clientSock = s;
-      serveClient(s);
-      // stop() may already have taken and closed it
-      if(clientSock.exchange(INVALID_SOCK) == s)closeSock(s);
+      if(!running) {
+        closeSock(s);
+        break;
+      }
+      {
+        std::lock_guard lock{clientMutex};
+        clientSocks.push_back(s);
+      }
+      activeClients.fetch_add(1);
+      std::thread([s]() {
+        serveClient(s);
+        closeAndForgetClient(s);
+        activeClients.fetch_sub(1);
+      }).detach();
     }
   }
 }
@@ -183,7 +211,7 @@ namespace Editor::McpBridge
     addr.sin_port = htons((uint16_t)port);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // local machine only
 
-    if(::bind(s, (sockaddr*)&addr, sizeof(addr)) != 0 || ::listen(s, 1) != 0) {
+    if(::bind(s, (sockaddr*)&addr, sizeof(addr)) != 0 || ::listen(s, 8) != 0) {
       Utils::Logger::log("MCP bridge: port " + std::to_string(port)
         + " is in use (another editor open?), bridge disabled", Utils::Logger::LEVEL_WARN);
       closeSock(s);
@@ -209,11 +237,15 @@ namespace Editor::McpBridge
       #endif
       closeSock(ls);
     }
-    // Close the client socket too: on Windows shutdown() alone does not wake a
-    // blocked recv(), so join() below would hang while an MCP client is connected.
-    // Whoever takes the handle out of clientSock closes it (no double close).
-    SocketT cs = clientSock.exchange(INVALID_SOCK);
-    if(cs != INVALID_SOCK) {
+    // Close all active client sockets too: on Windows shutdown() alone does not wake a
+    // blocked recv(), so client threads would hang while MCP clients are connected.
+    // Whoever removes the handle from clientSocks closes it (no double close).
+    std::vector<SocketT> toClose{};
+    {
+      std::lock_guard lock{clientMutex};
+      toClose.swap(clientSocks);
+    }
+    for(SocketT cs : toClose) {
       #ifdef _WIN32
         ::shutdown(cs, SD_BOTH);
       #else
@@ -230,6 +262,11 @@ namespace Editor::McpBridge
     }
 
     if(netThread.joinable())netThread.join();
+
+    // Wait for detached client threads to finish before WSACleanup()
+    while(activeClients.load() > 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
 
     #ifdef _WIN32
       WSACleanup();

@@ -117,12 +117,17 @@ void P64::Renderer::MaterialInstance::begin(Object &obj)
   if(setMask & MASK_ENV) {
     rdpq_set_env_color(colorEnv);
   }
-  if(fresnel != 0)
+  if(fresnel != 0 || isUnlit())
   {
     auto &scene = obj.getScene();
     auto &cam = scene.getActiveCamera();
     auto &light = scene.startLightingOverride(true);
     light.reset();
+
+    // unlit: full-white ambient and no other scene lights, so vertex colors show as-is
+    if(isUnlit()) {
+      light.addAmbientLight({0xFF, 0xFF, 0xFF, 0xFF});
+    }
 
     for(int i=0; i<fresnel; ++i) {
       light.addPointLight(
@@ -147,7 +152,7 @@ void P64::Renderer::MaterialInstance::begin(Object &obj)
 
 void P64::Renderer::MaterialInstance::end()
 {
-  if(fresnel != 0)
+  if(fresnel != 0 || isUnlit())
   {
     SceneManager::getCurrent().endLightingOverride();
   }

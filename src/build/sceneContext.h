@@ -48,6 +48,11 @@ namespace Build
 
     bool needsOpus{false};
 
+    // While a model is converted, every asset-index lookup its materials make (UUID -> index,
+    // or -1 if the UUID is not in the table) is recorded here. Saved next to the model's
+    // dependency file, so a later asset-list change only rebuilds models whose indices moved.
+    std::vector<std::pair<uint64_t, int64_t>> *assetIdxLog{nullptr};
+
     // file names (in filesystem/) of collision meshes used by this build, for stale-file cleanup
     std::unordered_set<std::string> collisionFiles{};
 

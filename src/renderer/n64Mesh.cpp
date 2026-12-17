@@ -7,6 +7,9 @@
 #include "../context.h"
 #include "../project/assetManager.h"
 #include <filesystem>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 #include "scene.h"
 #include "../shader/defines.h"
@@ -48,7 +51,38 @@ void Renderer::N64Mesh::fromT3DM(const Project::Assets::Model3D &model3d, Projec
     //model.material.colorCombiner
     for (auto &tri : model.triangles) {
 
+      // UVs are S10.5 int16 and wrap past +-1024 texels. On hardware the RSP builds the
+      // texture slopes from 16-bit differences, so a triangle whose corners straddle the
+      // wrap still samples correctly. The preview shader interpolates them as plain
+      // numbers, which squeezes ~2000 texels into that triangle (fine stripes on large
+      // world-planar maps). Unwrap the corners relative to the first one like the RSP
+      // does, then move the triangle back into int16 range by whole 512-texel steps
+      // (a multiple of every N64 texture's repeat, mirrored ones included).
+      int32_t triUV[3][2];
+      bool outOfRange = false;
+      for (int c = 0; c < 2; ++c) {
+        int32_t base = (c == 0) ? tri.vert[0].s : tri.vert[0].t;
+        int32_t lo = base, hi = base;
+        for (int v = 0; v < 3; ++v) {
+          int32_t raw = (c == 0) ? tri.vert[v].s : tri.vert[v].t;
+          int32_t val = base + (int16_t)(uint16_t)(raw - base);
+          triUV[v][c] = val;
+          lo = std::min(lo, val); hi = std::max(hi, val);
+        }
+        if (lo < INT16_MIN || hi > INT16_MAX) {
+          constexpr int32_t STEP = 512 * 32;
+          int32_t mid = (lo + hi) / 2;
+          int32_t shift = (int32_t)std::floor((double)mid / STEP + 0.5) * STEP;
+          for (int v = 0; v < 3; ++v) triUV[v][c] -= shift;
+          outOfRange = true;
+        }
+      }
+
+      int vertIdx = 0;
       for (auto &vert : tri.vert) {
+        const int32_t uvS = outOfRange ? triUV[vertIdx][0] : vert.s;
+        const int32_t uvT = outOfRange ? triUV[vertIdx][1] : vert.t;
+        ++vertIdx;
 
         uint8_t r = (vert.rgba >> 24) & 0xFF;
         uint8_t g = (vert.rgba >> 16) & 0xFF;
@@ -59,7 +93,7 @@ void Renderer::N64Mesh::fromT3DM(const Project::Assets::Model3D &model3d, Projec
           {vert.pos[0], vert.pos[1], vert.pos[2]},
           vert.norm,
           {r,g,b,a},
-          glm::ivec2(vert.s, vert.t),
+          glm::ivec2(uvS, uvT),
           {(int16_t)vert.boneIndex, 0},
         });
         /*printf("v: %d,%d,%d norm: %d uv: %d,%d col: %08X\n",

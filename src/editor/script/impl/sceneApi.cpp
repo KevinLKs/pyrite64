@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdlib>
 #include <string>
 
@@ -85,9 +86,46 @@ namespace
     return s;
   }
 
+  // 64-bit IDs (asset, component, texture, script UUIDs) do not survive a trip
+  // through a JS number, which is a double and only exact up to 2^53.
+  // Going out to JS they become decimal strings; coming back in, a decimal
+  // string that is too big to be an exact double becomes a uint64 again.
+  constexpr uint64_t JS_SAFE_INT = 1ull << 53;
+
+  void bigIntsToStrings(Json &j)
+  {
+    if(j.is_object() || j.is_array()) {
+      for(auto &v : j)bigIntsToStrings(v);
+    } else if(j.is_number_unsigned()) {
+      auto v = j.get<uint64_t>();
+      if(v > JS_SAFE_INT)j = std::to_string(v);
+    } else if(j.is_number_integer()) {
+      auto v = j.get<int64_t>();
+      if(v > (int64_t)JS_SAFE_INT || v < -(int64_t)JS_SAFE_INT)j = std::to_string(v);
+    }
+  }
+
+  void bigStringsToInts(Json &j)
+  {
+    if(j.is_object() || j.is_array()) {
+      for(auto &v : j)bigStringsToInts(v);
+      return;
+    }
+    if(!j.is_string())return;
+    const auto &s = j.get_ref<const std::string&>();
+    if(s.size() < 16 || s.size() > 20)return;
+    if(!std::all_of(s.begin(), s.end(), [](unsigned char ch){ return ch >= '0' && ch <= '9'; }))return;
+    errno = 0;
+    uint64_t v = std::strtoull(s.c_str(), nullptr, 10);
+    if(errno != 0 || v <= JS_SAFE_INT || std::to_string(v) != s)return;
+    j = v;
+  }
+
   JSValue fromJson(JSContext *c, const Json &j)
   {
-    auto str = j.dump(-1, ' ', false, Json::error_handler_t::replace);
+    Json safe = j;
+    bigIntsToStrings(safe);
+    auto str = safe.dump(-1, ' ', false, Json::error_handler_t::replace);
     return JS_ParseJSON(c, str.c_str(), str.size(), "<json>");
   }
 
@@ -318,13 +356,22 @@ namespace
     }
     auto parsed = Json::parse(text, nullptr, false);
     if(parsed.is_discarded() || !parsed.is_object())return JS_ThrowTypeError(c, "invalid object JSON");
+    bigStringsToInts(parsed);
+    text = parsed.dump();
 
     uint32_t parentUUID = 0;
     if(argc > 1 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1]) && !readU32(c, argv[1], parentUUID))return JS_EXCEPTION;
     if(parentUUID && !scene->getObjectByUUID(parentUUID))return JS_ThrowReferenceError(c, "parent %u not found", parentUUID);
 
-    auto obj = scene->addObject(text, parentUUID);
-    return Impl::wrapObject(c, obj->uuid);
+    // A malformed object (e.g. a component without its fields) throws while
+    // deserializing; report it to the script instead of terminating the editor.
+    try {
+      auto obj = scene->addObject(text, parentUUID);
+      if(!obj)return JS_ThrowInternalError(c, "addJSON: object was not created");
+      return Impl::wrapObject(c, obj->uuid);
+    } catch(const std::exception &e) {
+      return JS_ThrowTypeError(c, "addJSON: invalid object JSON (%s)", e.what());
+    }
   }
 
   JSValue sceneSerialize(JSContext *c, JSValueConst, int argc, JSValueConst *argv)
@@ -565,6 +612,7 @@ namespace
       JS_ThrowTypeError(c, "invalid JSON");
       return false;
     }
+    bigStringsToInts(out);
     return true;
   }
 

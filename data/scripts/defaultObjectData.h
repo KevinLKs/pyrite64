@@ -27,6 +27,10 @@ namespace P64::User
     // [[P64::Bitmask("0=Fire, 1=Water, 2=Earth")]] attribute to edit them as a
     // named multi-select of bits instead of a plain number.
     //
+    // For integers you can add a [[P64::Enum("0=Small, 1=Medium, 2=Large")]]
+    // attribute to pick one named value from a dropdown. Combine attributes
+    // with a comma: [[P64::Name("Size"), P64::Enum("0=Small, 1=Large")]].
+    //
     // [[P64::Group("Your Name")]] puts this and all following members into a group.
     // Until the next or an empty group ends it.
     //

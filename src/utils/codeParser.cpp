@@ -364,6 +364,14 @@ namespace
         }
       }
 
+      // Pre-parse the enum attribute: same "value=name" list as Bitmask, but one value is picked.
+      if (field.isNumeric() && field.type != DataType::f32) {
+        auto enumAttr = field.attr.find("P64::Enum");
+        if (enumAttr != field.attr.end()) {
+          field.enumValues = parseBitmask(enumAttr->second);
+        }
+      }
+
       // Pre-parse numeric bounds: Range(min, max) gives a slider, Min(x)/Max(x) only clamp.
       if (field.isNumeric()) {
         auto rangeAttr = field.attr.find("P64::Range");

@@ -23,6 +23,10 @@ namespace Utils::CPP
     // Parsed [[P64::Bitmask("0=Fire, 1=Water")]] entries as (bit-index, name) pairs.
     // Only populated for unsigned integer fields that carry the attribute.
     std::vector<std::pair<int, std::string>> bitmask;
+    // Parsed [[P64::Enum("0=Route 1, 1=Route 2")]] entries as (value, name) pairs.
+    // Only populated for integer fields that carry the attribute; the editor then
+    // shows a dropdown of the names and stores the chosen value.
+    std::vector<std::pair<int, std::string>> enumValues;
     // Numeric bounds from [[P64::Range(min, max)]], [[P64::Min(x)]] or [[P64::Max(x)]].
     // Only populated for integer/float fields. 'slider' is set by Range, in which case
     // both bounds are present and the editor shows a slider instead of a clamped input.

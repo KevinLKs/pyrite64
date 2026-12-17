@@ -103,17 +103,21 @@ class Bridge:
         self.buf = b""
 
     def _roundtrip(self, payload: dict) -> dict:
-        if self.sock is None:
-            self._connect()
-        assert self.sock is not None
-        self.sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
-        while b"\n" not in self.buf:
-            chunk = self.sock.recv(65536)
-            if not chunk:
-                raise ConnectionError("editor closed the connection")
-            self.buf += chunk
-        line, self.buf = self.buf.split(b"\n", 1)
-        return json.loads(line.decode("utf-8"))
+        self._connect()
+        try:
+            assert self.sock is not None
+            self.sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+            while b"\n" not in self.buf:
+                chunk = self.sock.recv(65536)
+                if not chunk:
+                    raise ConnectionError("editor closed the connection")
+                self.buf += chunk
+            line, self.buf = self.buf.split(b"\n", 1)
+            return json.loads(line.decode("utf-8"))
+        finally:
+            # Close after each request so multiple MCP clients (e.g. Claude + Antigravity)
+            # can share the same Pyrite64 editor bridge without blocking each other.
+            self.close()
 
     def request(self, payload: dict) -> dict:
         with self.lock:
@@ -122,8 +126,9 @@ class Bridge:
             try:
                 return self._roundtrip(payload)
             except (OSError, ConnectionError):
-                # editor restarted or connection dropped, retry once on a fresh socket
+                # editor restarted or another client briefly held the bridge; retry once
                 self.close()
+                time.sleep(0.1)
                 try:
                     return self._roundtrip(payload)
                 except (OSError, ConnectionError) as e:

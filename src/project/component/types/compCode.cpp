@@ -312,6 +312,29 @@ namespace Project::Component::Code
               }
               return false;
             }, nullptr);
+          } else if(!field.enumValues.empty()) {
+            // Named values: a dropdown of the names, the chosen value is stored.
+            ImTable::addObjProp<std::string>(name, prop, [&](std::string *val) -> bool {
+              int64_t v = 0;
+              try { v = std::stoll(*val); } catch (...) {}
+              std::string preview = std::to_string(v) + " (unknown)";
+              for (const auto &[ev, en] : field.enumValues) {
+                if (ev == v) { preview = en; break; }
+              }
+              bool changed = false;
+              if (ImGui::BeginCombo("##enum", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+                for (const auto &[ev, en] : field.enumValues) {
+                  const bool selected = (ev == v);
+                  if (ImGui::Selectable(en.c_str(), selected) && !selected) {
+                    *val = std::to_string(ev);
+                    changed = true;
+                  }
+                  if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+              }
+              return changed;
+            }, nullptr);
           } else if(field.isNumeric() && field.bitmask.empty() && (field.min || field.max)) {
             // Bounded number: Range(min,max) shows a slider, Min/Max clamp the input field.
             ImTable::addObjProp<std::string>(name, prop, [&](std::string *val) -> bool {
