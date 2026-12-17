@@ -16,6 +16,11 @@
 
 namespace J = Utils::JSON;
 
+namespace {
+  // Screen-space depth offset given to Fast64 decal materials (tiny3d's example value).
+  constexpr int32_t FAST64_DECAL_DEPTH_OFFSET = -0x40;
+}
+
 nlohmann::json Project::Assets::MaterialTex::serialize() const
 {
   auto doc = Utils::JSON::Builder{}
@@ -209,6 +214,17 @@ void Project::Assets::Material::fromT3D(::Project::AssetManager &assets, const T
   } else if(matT3D.fogMode == T3D_FOG_MODE_DISABLED) {
     //fogSet.value = true;
     fogToAlpha.value = 0;
+  }
+
+  // Fast64 decal render modes (Opaque/Transparent Decal) -> tiny3d depth offset.
+  // Pyrite has no ZMODE_DECAL; tiny3d's own docs offer the depth offset as the alternative,
+  // and libdragon notes decal mode "will never be bulletproof". Tune per material in the
+  // model editor's Z-Offset if needed. (Poke64 fork, see FORK_CHANGES.md section "Decal depth offset")
+  if((matT3D.otherModeMask & SOM_ZMODE_MASK) &&
+    (matT3D.otherModeValue & SOM_ZMODE_MASK) == SOM_ZMODE_DECAL)
+  {
+    depthOffsetSet.value = true;
+    depthOffset.value = FAST64_DECAL_DEPTH_OFFSET;
   }
 
   if((matT3D.otherModeMask & SOM_ALPHACOMPARE_THRESHOLD) &&

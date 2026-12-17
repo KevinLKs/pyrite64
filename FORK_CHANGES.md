@@ -153,6 +153,28 @@ The Model field in the Model, Animated Model and Collision Mesh components now o
 | `src/editor/mcpBridge.cpp` | `stop()` now closes the connected client's socket instead of only calling `shutdown()` on it. Whichever side takes the handle out of `clientSock` closes it. | On Windows `shutdown()` does not wake a blocked `recv()`, so closing the editor with an MCP client connected hung in `join()` until Windows killed it ("Application Hang"). |
 | `src/editor/mcpBridge.cpp` | A request arriving during shutdown is refused right away, checked under the job lock. | Such a job could miss the shutdown cleanup and hold up closing for the full 30 s timeout. |
 
+## 18. Fast64 decal materials get a depth offset (2026-12-17)
+
+**Problem.** Fast64's Decal render modes (Opaque Decal, Transparent Decal and the No-AA versions) were dropped
+on import: `Project::Assets::Material::fromT3D` copies no z-mode, and Pyrite has no decal z-mode at all. An
+overlay meant to sit on the ground either z-fought or had to be lifted a few cm, and the player's feet then sank
+into it (Poke64 transition test, seen in ares).
+
+**Change.** `src/project/assets/material.cpp`, `fromT3D`: a material whose imported render mode has
+`SOM_ZMODE_DECAL` gets Pyrite's existing Z-Offset (`depthOffsetSet`, `depthOffset = -0x40`, tiny3d's example
+value, `FAST64_DECAL_DEPTH_OFFSET`). The engine already applies it through `t3d_state_set_depth_offset`, so the
+N64 runtime is unchanged. tiny3d documents the depth offset as "an alternative to decals"; libdragon says
+ZMODE_DECAL "will never be bulletproof".
+
+**Effect on existing models.** Only materials with a Decal mode and no saved material override change. In
+Poke64 (2026-12-17 scan of 218 models): `water_foam` in `Area1_Pallet_Viridian.glb` and `tt_dirt_decal_xlu` in
+the transition test. Materials with a saved override keep it. Tune per material in the model editor (Z-Offset).
+
+**Not done (proposed, Kev to decide).** Importing Fast64's Transparent blend mode (`matT3D.blendMode` is also
+dropped; blending comes only from draw layers or the per-material Blending toggle), and the Depth override bug
+in `t3dmBuilder.cpp` (writes only the z-write bit, bit 24, for every non-None choice; z-read, bit 23, is never set;
+upstream has the same code).
+
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.
@@ -183,3 +205,4 @@ Project files written by this fork are the same format as upstream's, so a proje
 - [ ] Edit one `.glb` and build: only that model converts.
 - [ ] The ROM runs with models at the same scale as an upstream build.
 - [ ] Set a Material Instance slot to Texture with nothing picked: the inspector shows the red warning and the build stops with the object, slot and scene named.
+- [x] A Fast64 Transparent Decal material (Poke64 `tt_dirt_decal_xlu`) shows Z-Offset -64 in the model editor and draws flush on the ground in ares with no z-fighting.
