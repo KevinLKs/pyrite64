@@ -93,13 +93,20 @@ void Project::Component::Shared::MaterialInstance::build(Utils::BinaryFile &file
     throw std::runtime_error(error);
   }
 
-  for(size_t i=0; i<texSlots.size(); ++i)
+  // The runtime indexes this array by slot number (MaterialInstance::getPlaceholder), so an unused
+  // slot below a used one still needs its place. Skipping it made every later slot read past the end.
+  size_t slotCount = texSlots.size();
+  while(slotCount > 0 && !texSlots[slotCount-1].set.value)--slotCount;
+
+  for(size_t i=0; i<slotCount; ++i)
   {
+    file.write<uint32_t>(0); // runtime pointer
+    file.write<uint32_t>(0); // runtime pointer
+    file.write<uint32_t>(0); // runtime pointer
     if(texSlots[i].set.value) {
-      file.write<uint32_t>(0); // runtime pointer
-      file.write<uint32_t>(0); // runtime pointer
-      file.write<uint32_t>(0); // runtime pointer
       texSlots[i].build(file, ctx);
+    } else {
+      for(int w=0; w<4; ++w)file.write<uint32_t>(0); // Material::Tile, never read (not in setMask)
     }
   }
 
