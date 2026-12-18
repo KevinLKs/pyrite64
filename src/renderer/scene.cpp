@@ -57,6 +57,25 @@ Renderer::Scene::Scene()
   });
   }
 
+  // wireframe overlay, drawn on top of the regular mesh with the same depth
+  pipelineN64Wire = std::make_unique<Pipeline>(Pipeline::Info{
+    .shader = *shaderN64,
+    .prim = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+    .depthTest = true,
+    .depthWrite = false,
+    .depthCompare = SDL_GPU_COMPAREOP_LESS_OR_EQUAL,
+    .drawsObjID = true,
+    .translucent = true,
+    .fillMode = SDL_GPU_FILLMODE_LINE,
+    .vertPitch = sizeof(Vertex),
+    .vertLayout = {
+      {SDL_GPU_VERTEXELEMENTFORMAT_SHORT4     , offsetof(Renderer::Vertex, pos)},
+      {SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, offsetof(Renderer::Vertex, color)},
+      {SDL_GPU_VERTEXELEMENTFORMAT_SHORT2    ,  offsetof(Renderer::Vertex, uv)},
+      {SDL_GPU_VERTEXELEMENTFORMAT_SHORT2    ,  offsetof(Renderer::Vertex, boneIdx)},
+    }
+  });
+
   pipelineLines = std::make_unique<Pipeline>(Pipeline::Info{
     .shader = *shaderLines,
     .prim = SDL_GPU_PRIMITIVETYPE_LINELIST,

@@ -168,6 +168,9 @@ void Renderer::N64Mesh::draw(
           auto texEntry = ctx.project->getAssets().getEntryByUUID(tex.texUUID.value);
           if (texEntry && texEntry->texture) {
             part.texBindings[texBinding].texture = texEntry->texture->getGPUTex();
+            if(scene->getStats() && !ref.isCollision) {
+              scene->getStats()->textures.insert(tex.texUUID.value);
+            }
           }
         }
       };
@@ -261,10 +264,40 @@ void Renderer::N64Mesh::draw(
     }
 
     SDL_BindGPUFragmentSamplers(pass, 0, part.texBindings, 2);
+
+    if(ref.wireOnly) {
+      scene->getN64WirePipeline().bind(pass);
+      boundPipeline = -1; // next part has to re-bind its regular pipeline
+      uniforms.mat.flags |= DRAW_SHADER_COLLISION;
+      SDL_PushGPUVertexUniformData(cmdBuff, 1, &uniforms, sizeof(uniforms));
+      SDL_PushGPUFragmentUniformData(cmdBuff, 0, &uniforms, sizeof(uniforms));
+      mesh.draw(pass, part.indicesOffset, part.indicesCount);
+      return;
+    }
+
     SDL_PushGPUVertexUniformData(cmdBuff, 1, &uniforms, sizeof(uniforms));
     SDL_PushGPUFragmentUniformData(cmdBuff, 0, &uniforms, sizeof(uniforms));
 
     mesh.draw(pass, part.indicesOffset, part.indicesCount);
+
+    if(ref.isCollision)return;
+
+    if(auto stats = scene->getStats()) {
+      stats->triangles += part.indicesCount / 3;
+      ++stats->drawCalls;
+    }
+
+    if(scene->isWireframeOverlay()) {
+      // same geometry again as lines, the collision shading gives a flat, normal-tinted color
+      scene->getN64WirePipeline().bind(pass);
+      uniforms.mat.flags |= DRAW_SHADER_COLLISION;
+      SDL_PushGPUVertexUniformData(cmdBuff, 1, &uniforms, sizeof(uniforms));
+      SDL_PushGPUFragmentUniformData(cmdBuff, 0, &uniforms, sizeof(uniforms));
+      mesh.draw(pass, part.indicesOffset, part.indicesCount);
+      uniforms.mat.flags &= ~DRAW_SHADER_COLLISION;
+      // restore the regular pipeline, later draws (and the next part) expect it bound
+      scene->getN64Pipeline(depthRead, depthWrite).bind(pass);
+    }
   };
 
   if(ref.partsIndices.empty())

@@ -52,6 +52,8 @@ namespace Renderer
         // override on a part takes precedence over these
         bool layerDepthRead{true};
         bool layerDepthWrite{true};
+        // draw the parts only as a flat-shaded wireframe (used to de-emphasize parts)
+        bool wireOnly{false};
       };
 
       void fromT3DM(

@@ -31,6 +31,7 @@ namespace Renderer
         SDL_GPUCompareOp depthCompare{SDL_GPU_COMPAREOP_LESS};
         bool drawsObjID{};
         bool translucent{};
+        SDL_GPUFillMode fillMode{SDL_GPU_FILLMODE_FILL};
         uint32_t vertPitch{};
         std::vector<InfoVertDef> vertLayout{};
       };

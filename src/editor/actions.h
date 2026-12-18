@@ -15,6 +15,8 @@ namespace Editor::Actions
     constexpr const char* PROJECT_CLOSE      = "p64.project.close";
     constexpr const char* PROJECT_BUILD      = "p64.project.build";
     constexpr const char* PROJECT_BUILD_RUN  = "p64.project.buildRun";
+    constexpr const char* PROJECT_BUILD_SC64 = "p64.project.buildSC64";
+    constexpr const char* PROJECT_BUILD_SC64_SD = "p64.project.buildSC64SD";
     constexpr const char* PROJECT_CREATE     = "p64.project.create";
     constexpr const char* PROJECT_CLEAN      = "p64.project.clean";
     constexpr const char* PROJECT_GEN_VSCODE = "p64.project.genVSCode";

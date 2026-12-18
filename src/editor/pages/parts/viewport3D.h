@@ -13,6 +13,7 @@
 #include "../../../renderer/mesh.h"
 #include "../../../renderer/object.h"
 #include "../../../renderer/skeleton.h"
+#include "../../../renderer/scene.h"
 #include "../../../utils/container.h"
 
 namespace Editor
@@ -36,6 +37,8 @@ namespace Editor
       bool cameraDragActive{false};
       bool cameraDragFlush{false};
 
+      static constexpr float CAM_SPEED_MIN = 0.125f;
+      static constexpr float CAM_SPEED_MAX = 8.0f;
       float moveSpeedModifier{1.0f};
       float vpOffsetY{};
       glm::vec2 cursorLockPos{};
@@ -58,6 +61,10 @@ namespace Editor
       bool showCollMesh{false};
       bool showCollObj{true};
       bool showIcons{true};
+      bool showWireframe{false};
+      bool showStats{false};
+      Renderer::RenderStats renderStats{}; // filled during the render pass
+      Renderer::RenderStats shownStats{};  // last finished frame, used by the overlay
       bool previewTransforms{true};
       bool previewFog{true};
       bool iconsVisible{true}; 

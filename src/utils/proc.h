@@ -12,6 +12,8 @@ namespace Utils::Proc
 {
   std::string runSync(const std::string &cmd);
   bool runSyncLogged(const std::string &cmd);
+  /// Same as runSyncLogged(), but also returns everything the command printed in 'output'.
+  bool runSyncLogged(const std::string &cmd, std::string &output);
 
   /// @brief 
   /// @return Return path to itself, i.e. the executable path.

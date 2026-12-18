@@ -45,7 +45,53 @@ namespace
     return ctx.toolchain.getState().toolchainPath;
   }
 
+  /// Wraps a full shell command so popen() keeps inner quotes intact.
+  /// On Windows popen() runs `cmd.exe /c`, which strips the outermost pair of quotes.
+  std::string wrapShellCmd(const std::string &cmd)
+  {
+#ifdef _WIN32
+    return "\"" + cmd + "\"";
+#else
+    return cmd;
+#endif
+  }
+
+  /// Command that uploads (and boots) the ROM on a SummerCart64 connected over USB.
+  /// See https://github.com/Polprzewodnikowy/SummerCart64 (sc64deployer upload).
+  std::string getSC64Deployer()
+  {
+    return ctx.prefs.pathSC64Deployer.empty() ? "sc64deployer" : ctx.prefs.pathSC64Deployer;
+  }
+
+  std::string getSC64UploadCmd(const std::string &z64Path)
+  {
+    std::string deployer = getSC64Deployer();
+    std::string cmd = "\"" + deployer + "\" upload";
+    if (!ctx.prefs.sc64UploadArgs.empty()) cmd += " " + ctx.prefs.sc64UploadArgs;
+    cmd += " \"" + z64Path + "\"";
+    return wrapShellCmd(cmd);
+  }
+
+  // printed by sc64deployer when SD access is declined (console powered on)
+  constexpr const char* SC64_SD_ABORTED = "SD card access aborted";
+
+  /// Command that copies the ROM onto the SummerCart64's SD card over USB, so it stays on
+  /// the cart after a power cycle. sc64deployer asks for confirmation when the console is on,
+  /// the piped "n" declines that so the copy only happens with the console off.
+  std::string getSC64SdCopyCmd(const std::string &z64Path, const std::string &romFileName)
+  {
+    std::string folder = ctx.prefs.sc64SdFolder;
+    if (folder.empty() || folder.front() != '/') folder = "/" + folder;
+    if (folder.back() != '/') folder += "/";
+
+    std::string cmd = "echo n| \"" + getSC64Deployer() + "\" sd upload \""
+      + z64Path + "\" \"" + folder + romFileName + "\"";
+    return wrapShellCmd(cmd);
+  }
+
   /// Saves the project and kicks off the build on a worker thread. See Type::PROJECT_BUILD.
+  /// arg: "" = build only, "run" = start the emulator after, "sc64" = upload to a SummerCart64 after,
+  /// "sc64sd" = copy to the SummerCart64's SD card after.
   void startBuild(const std::string &arg)
   {
     ImGui::SetWindowFocus("Log");
@@ -63,14 +109,18 @@ namespace
       // which on Windows invokes `cmd.exe /c`; cmd strips the outermost pair
       // of quotes, so the whole command is wrapped in an extra pair to keep
       // the per-path quotes intact.
-#ifdef _WIN32
-      runCmd = "\"\"" + ctx.project->conf.pathEmu + "\" \"" + z64Path + "\"\"";
-#else
-      runCmd = "\"" + ctx.project->conf.pathEmu + "\" \"" + z64Path + "\"";
-#endif
+      runCmd = wrapShellCmd("\"" + ctx.project->conf.pathEmu + "\" \"" + z64Path + "\"");
+    }
+    bool isSC64 = arg == "sc64";
+    if (isSC64) {
+      runCmd = getSC64UploadCmd(z64Path);
+    }
+    bool isSC64Sd = arg == "sc64sd";
+    if (isSC64Sd) {
+      runCmd = getSC64SdCopyCmd(z64Path, ctx.project->conf.romName + ".z64");
     }
 
-    ctx.futureBuildRun = std::async(std::launch::async, [] (std::string configPath, std::string runCmd)
+    ctx.futureBuildRun = std::async(std::launch::async, [] (std::string configPath, std::string runCmd, bool isSC64, bool isSC64Sd)
     {
       auto oldPATH = getProcessPath();
       bool result = false;
@@ -92,10 +142,34 @@ namespace
         return;
       }
 
-      if (!runCmd.empty()) {
+      if (isSC64Sd) {
+        Utils::Logger::log("Copying ROM to SummerCart64 SD card...");
+        std::string output{};
+        bool ok = Utils::Proc::runSyncLogged(runCmd, output);
+        if (output.find(SC64_SD_ABORTED) != std::string::npos) {
+          Editor::Noti::add(Editor::Noti::Type::ERROR,
+            "The console is powered on, so the ROM was not copied.\n"
+            "Turn the N64 off (keep USB connected) and try again.");
+        } else if (ok) {
+          Editor::Noti::add(Editor::Noti::Type::SUCCESS, "ROM copied to SummerCart64 SD card");
+        } else {
+          Editor::Noti::add(Editor::Noti::Type::ERROR,
+            "Copying to the SummerCart64 SD card failed, see the Log window.\n"
+            "Check the cartridge is connected, the SD folder exists, and the sc64deployer path in Preferences.");
+        }
+      } else if (isSC64) {
+        Utils::Logger::log("Uploading ROM to SummerCart64...");
+        if (Utils::Proc::runSyncLogged(runCmd)) {
+          Editor::Noti::add(Editor::Noti::Type::SUCCESS, "ROM uploaded to SummerCart64");
+        } else {
+          Editor::Noti::add(Editor::Noti::Type::ERROR,
+            "SummerCart64 upload failed, see the Log window.\n"
+            "Check the cartridge is connected and the sc64deployer path in Preferences.");
+        }
+      } else if (!runCmd.empty()) {
         Utils::Proc::runSyncLogged(runCmd);
       }
-    }, ctx.project->getConfigPath(), runCmd);
+    }, ctx.project->getConfigPath(), runCmd, isSC64, isSC64Sd);
   }
 }
 
@@ -268,6 +342,14 @@ namespace Editor::Actions
 
     registerAction(Type::PROJECT_BUILD_RUN, "Build & Run Project", [](const std::string&) {
       return call(Type::PROJECT_BUILD, "run");
+    }).isAvailable = hasProject;
+
+    registerAction(Type::PROJECT_BUILD_SC64, "Build & Upload to SummerCart64", [](const std::string&) {
+      return call(Type::PROJECT_BUILD, "sc64");
+    }).isAvailable = hasProject;
+
+    registerAction(Type::PROJECT_BUILD_SC64_SD, "Build & Copy to SummerCart64 SD Card", [](const std::string&) {
+      return call(Type::PROJECT_BUILD, "sc64sd");
     }).isAvailable = hasProject;
 
     registerAction(Type::ASSETS_RELOAD, "Reload Assets", [](const std::string&) {

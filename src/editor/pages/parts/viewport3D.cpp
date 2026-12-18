@@ -453,6 +453,8 @@ nlohmann::json Editor::Viewport3D::saveState() const
     {"showCollMesh", showCollMesh},
     {"showCollObj", showCollObj},
     {"showIcons", showIcons},
+    {"showWireframe", showWireframe},
+    {"showStats", showStats},
     {"previewTransforms", previewTransforms},
     {"previewFog", previewFog},
     {"boundCam", boundCameraUUID},
@@ -466,6 +468,8 @@ void Editor::Viewport3D::loadState(const nlohmann::json &j)
   showCollMesh = j.value("showCollMesh", showCollMesh);
   showCollObj = j.value("showCollObj", showCollObj);
   showIcons = j.value("showIcons", showIcons);
+  showWireframe = j.value("showWireframe", showWireframe);
+  showStats = j.value("showStats", showStats);
   previewTransforms = j.value("previewTransforms", previewTransforms);
   previewFog = j.value("previewFog", previewFog);
   boundCameraUUID = j.value("boundCam", (uint64_t)0);
@@ -572,6 +576,11 @@ void Editor::Viewport3D::onRenderPass(SDL_GPUCommandBuffer* cmdBuff, Renderer::S
     }
   };
 
+  // scene statistics + wireframe overlay only apply to this viewport's pass
+  renderStats.reset();
+  renderScene.setStats(&renderStats);
+  renderScene.setWireframeOverlay(showWireframe);
+
   bool hadDraw = false;
   iterateObjects(rootObj, [&](Project::Object &obj, Project::Component::Entry *comp) {
     // Don't draw the camera we are looking through: its icon/frustum sits on the lens.
@@ -615,6 +624,10 @@ void Editor::Viewport3D::onRenderPass(SDL_GPUCommandBuffer* cmdBuff, Renderer::S
       def.funcDrawPost3D(obj, *comp, *this, cmdBuff, renderPass3D);
     }
   }, &evalPre);
+
+  renderScene.setStats(nullptr);
+  renderScene.setWireframeOverlay(false);
+  shownStats = renderStats;
 
   if(ctx.debugMode)SDL_PopGPUDebugGroup(cmdBuff);
 
@@ -869,7 +882,6 @@ void Editor::Viewport3D::draw()
     mousePos.y -= vpOffsetY;
   }
 
-  if (!ctx.prefs.mouseWheelModifiesSpeed) moveSpeedModifier = 1.0f;
   float moveSpeed = (ctx.prefs.moveSpeed * moveSpeedModifier) * deltaTime;
 
   bool mouseHeldLeft = ImGui::IsMouseDown(ImGuiMouseButton_Left);
@@ -1043,7 +1055,7 @@ void Editor::Viewport3D::draw()
       // (...a more robust handling of editor state would probably also help with controlling parts of the 
       // viewport while the mouse is moving out of the window's focus)
       if(ctx.prefs.mouseWheelModifiesSpeed && mouseHeldRight) {
-        moveSpeedModifier = std::clamp(moveSpeedModifier + (wheel.y * 0.125f), 0.125f, 4.0f);
+        moveSpeedModifier = std::clamp(moveSpeedModifier + (wheel.y * 0.125f), CAM_SPEED_MIN, CAM_SPEED_MAX);
       } else {
         if (std::fmod(std::abs(wheel.x), 1.0f) == 0 && std::fmod(std::abs(wheel.y), 1.0f) == 0) {
         //actual wheel or pinch gesture
@@ -1141,6 +1153,20 @@ void Editor::Viewport3D::draw()
 
   ImGui::EndDisabled();
 
+  ImGui::SameLine();
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12_px);
+  if(ConnectedToggleButton(ICON_MDI_VECTOR_TRIANGLE, showWireframe, true, true, ImVec2(32_px, 24_px))) {
+    showWireframe = !showWireframe;
+  }
+  ImGui::SetItemTooltip("%s Wireframe Overlay", showWireframe ? "Hide" : "Show");
+
+  ImGui::SameLine();
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() - 4_px);
+  if(ConnectedToggleButton(ICON_MDI_CHART_BAR, showStats, true, true, ImVec2(32_px, 24_px))) {
+    showStats = !showStats;
+  }
+  ImGui::SetItemTooltip("%s Scene Stats (triangles, textures)", showStats ? "Hide" : "Show");
+
   // Camera select + resolution toggle: mirror the editor view onto a scene camera.
   ImGui::SameLine();
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12_px);
@@ -1177,7 +1203,16 @@ void Editor::Viewport3D::draw()
   ImGui::SameLine();
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 12_px);
   ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3_px);
-  ImGui::Text("Cam Speed: %.2fx", moveSpeedModifier);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(ICON_MDI_SPEEDOMETER);
+  ImGui::SetItemTooltip("Camera Speed");
+  ImGui::SameLine();
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() - 4_px);
+  ImGui::SetNextItemWidth(64_px);
+  ImGui::DragFloat("##camSpeed", &moveSpeedModifier, 0.01f,
+    CAM_SPEED_MIN, CAM_SPEED_MAX, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) moveSpeedModifier = 1.0f;
+  ImGui::SetItemTooltip("Camera Speed\nDrag or double-click to type, right-click to reset");
 
   ImGui::SetCursorPosY(currPos.y + BAR_HEIGHT);
 
@@ -1282,6 +1317,25 @@ void Editor::Viewport3D::draw()
   }
 
   ImDrawList* draw_list = ImGui::GetWindowDrawList();
+
+  if (showStats) {
+    // Counts what was actually drawn last frame (visible layers, hidden objects excluded).
+    // Collision meshes are not counted, they don't end up in the ROM's render geometry.
+    char statsText[128];
+    snprintf(statsText, sizeof(statsText),
+      "Triangles: %u\nTextures:  %u\nDraw calls: %u",
+      shownStats.triangles, (uint32_t)shownStats.textures.size(), shownStats.drawCalls);
+
+    ImVec2 pad{6_px, 4_px};
+    ImVec2 textPos{currPos.x + 8_px + pad.x, currPos.y + 8_px + pad.y};
+    ImVec2 textSize = ImGui::CalcTextSize(statsText);
+    draw_list->AddRectFilled(
+      {textPos.x - pad.x, textPos.y - pad.y},
+      {textPos.x + textSize.x + pad.x, textPos.y + textSize.y + pad.y},
+      IM_COL32(0, 0, 0, 150), 4_px
+    );
+    draw_list->AddText(textPos, IM_COL32(255, 255, 255, 230), statsText);
+  }
 
   // Per-viewport gizmo id so multiple open viewports keep independent gizmo state.
   ImGuizmo::PushID((int)winId);

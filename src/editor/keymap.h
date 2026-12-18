@@ -25,6 +25,7 @@ namespace Editor::Input {
     ImGuiKeyChord reloadAssets = ImGuiKey_F5;
     ImGuiKeyChord build        = ImGuiKey_F11;
     ImGuiKeyChord buildAndRun  = ImGuiKey_F12;
+    ImGuiKeyChord buildAndUploadSC64 = ImGuiMod_Shift | ImGuiKey_F12;
     ImGuiKeyChord actionSearch = ImGuiKey_F3;
 
     // Navigation/Viewport
@@ -55,6 +56,7 @@ namespace Editor::Input {
     .reloadAssets     = ImGuiMod_Ctrl | ImGuiKey_R,
     .build            = ImGuiMod_Ctrl | ImGuiKey_B,
     .buildAndRun      = ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_B,
+    .buildAndUploadSC64 = ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_B,
     .toggleOrtho      = ImGuiKey_Tab, 
     .focusObject      = ImGuiKey_F,  
     .gizmoTranslate   = ImGuiKey_W,  

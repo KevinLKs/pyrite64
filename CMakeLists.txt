@@ -163,6 +163,8 @@ add_executable(pyrite64 src/main.cpp
         src/editor/transformUtils.cpp
         src/editor/thumbnailCache.h
         src/editor/thumbnailCache.cpp
+        src/editor/modelPreview.h
+        src/editor/modelPreview.cpp
         src/editor/window.h
         src/editor/window.cpp
         src/editor/keymap.h

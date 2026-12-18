@@ -90,15 +90,21 @@ std::string Utils::Proc::runSync(const std::string &cmd)
 }
 
 bool Utils::Proc::runSyncLogged(const std::string&cmd) {
+  std::string output{};
+  return runSyncLogged(cmd, output);
+}
+
+bool Utils::Proc::runSyncLogged(const std::string&cmd, std::string &output) {
   auto cmdWithErr = cmd + " 2>&1"; // @TODO: windows handling
   FILE* pipe = popen(cmdWithErr.c_str(), "r");
-  if(!pipe)return "";
+  if(!pipe)return false;
 
   char buffer[BUFF_SIZE];
   bool lineStart = true;
   while(!feof(pipe))
   {
     if(fgets(buffer, BUFF_SIZE, pipe) != nullptr) {
+      output += buffer;
       std::string line = buffer;
       if(lineStart)line = Logger::timestamp() + line;
       lineStart = !line.empty() && line.back() == '\n';

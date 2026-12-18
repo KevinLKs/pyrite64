@@ -390,6 +390,10 @@ int main(int argc, char** argv)
         Editor::Actions::call(Editor::Actions::Type::PROJECT_BUILD, "run");
       }
 
+      if (ImGui::IsKeyChordPressed(ctx.prefs.keymap.buildAndUploadSC64)) {
+        Editor::Actions::call(Editor::Actions::Type::PROJECT_BUILD_SC64);
+      }
+
       if (ImGui::IsKeyChordPressed(ctx.prefs.keymap.reloadAssets)) {
         Editor::Actions::call(Editor::Actions::Type::ASSETS_RELOAD);
       }

@@ -11,6 +11,7 @@
 #include "../../actions.h"
 #include "../../../context.h"
 #include "../../thumbnailCache.h"
+#include "../../../project/component/components.h"
 #include <algorithm>
 #include <filesystem>
 #include <unordered_set>
@@ -26,6 +27,23 @@ uint64_t Editor::AssetsBrowser::pendingPrefabFocusUUID{0};
 
 namespace
 {
+  // First model referenced by a prefab's object tree (depth-first), 0 if none
+  uint64_t findFirstModelUUID(const Project::Object &obj)
+  {
+    for (const auto &comp : obj.components) {
+      if (comp.id < 0 || comp.id >= (int)Project::Component::TABLE.size())continue;
+      const auto &def = Project::Component::TABLE[comp.id];
+      if (def.funcGetModelUUID) {
+        if (uint64_t uuid = def.funcGetModelUUID(comp))return uuid;
+      }
+    }
+    for (const auto &child : obj.children) {
+      if (!child)continue;
+      if (uint64_t uuid = findFirstModelUUID(*child))return uuid;
+    }
+    return 0;
+  }
+
   constexpr int TAB_IDX_SCENES = 0;
   constexpr int TAB_IDX_ASSETS = 1;
   constexpr int TAB_IDX_SCRIPTS = 2;
@@ -638,7 +656,20 @@ void Editor::AssetsBrowser::draw() {
       } else if (asset.type == FileType::FONT) {
         iconTxt = ICON_MDI_FORMAT_FONT;
       } else if (asset.type == FileType::PREFAB) {
-        iconTxt = ICON_MDI_PACKAGE_VARIANT_CLOSED;
+        // show the prefab's first model as its thumbnail when visible (preserves lazy loading)
+        uint64_t modelUUID = 0;
+        if (ImGui::IsRectVisible({imageSize, imageSize})) {
+          if (auto prefab = ctx.project->getAssets().getPrefabByUUID(asset.getUUID())) {
+            modelUUID = findFirstModelUUID(prefab->obj);
+          }
+        }
+        SDL_GPUTexture* thumb = (modelUUID && ctx.thumbnails) ? ctx.thumbnails->getModelTexture(modelUUID) : nullptr;
+        if (thumb) {
+          icon = ImTextureRef(thumb);
+          scrubUUID = modelUUID;
+        } else {
+          iconTxt = ICON_MDI_PACKAGE_VARIANT_CLOSED;
+        }
       } else if (asset.type == FileType::CODE_OBJ || asset.type == FileType::CODE_GLOBAL) {
         iconTxt = ICON_MDI_LANGUAGE_CPP;
       } else if (asset.type == FileType::NODE_GRAPH) {

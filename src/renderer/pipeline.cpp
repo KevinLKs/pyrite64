@@ -66,6 +66,7 @@ Renderer::Pipeline::Pipeline(const Info &info) {
   pipelineInfo.target_info.color_target_descriptions = colorTargetDescriptions;
 
   pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE; // done in shader
+  pipelineInfo.rasterizer_state.fill_mode = info.fillMode;
   pipeline = SDL_CreateGPUGraphicsPipeline(ctx.gpu, &pipelineInfo);
 }
 

@@ -12,6 +12,10 @@
 #include "../../../utils/textureFormats.h"
 #include "../../audioPreview.h"
 #include "../../thumbnailCache.h"
+#include "../../../project/component/components.h"
+#include <algorithm>
+#include <map>
+#include <unordered_set>
 
 using FileType = Project::FileType;
 
@@ -53,6 +57,148 @@ namespace
         break;
     }
     return bytesPerSec * info.duration;
+  }
+
+  struct PrefabInfo
+  {
+    uint32_t objectCount{0};
+    uint32_t triCount{0};
+    std::vector<uint64_t> models{};                  // unique, in tree order
+    std::unordered_set<uint64_t> textures{};
+    std::map<std::string, uint32_t> componentCounts{}; // component name -> count
+  };
+
+  void collectPrefabInfo(const Project::Object &obj, PrefabInfo &info)
+  {
+    ++info.objectCount;
+    for (const auto &comp : obj.components) {
+      if (comp.id < 0 || comp.id >= (int)Project::Component::TABLE.size())continue;
+      const auto &def = Project::Component::TABLE[comp.id];
+      ++info.componentCounts[def.name];
+
+      if (!def.funcGetModelUUID)continue;
+      uint64_t modelUUID = def.funcGetModelUUID(comp);
+      if (!modelUUID)continue;
+      if (std::find(info.models.begin(), info.models.end(), modelUUID) != info.models.end())continue;
+      info.models.push_back(modelUUID);
+
+      auto modelAsset = ctx.project->getAssets().getEntryByUUID(modelUUID);
+      if (!modelAsset)continue;
+      for (const auto &model : modelAsset->model.t3dm.models) {
+        info.triCount += model.triangles.size();
+      }
+      for (const auto &[name, mat] : modelAsset->model.materials) {
+        if (mat.tex0.set.value && mat.tex0.texUUID.value)info.textures.insert(mat.tex0.texUUID.value);
+        if (mat.tex1.set.value && mat.tex1.texUUID.value)info.textures.insert(mat.tex1.texUUID.value);
+      }
+    }
+    for (const auto &child : obj.children) {
+      if (child)collectPrefabInfo(*child, info);
+    }
+  }
+
+  void drawModelThumbnail(uint64_t modelUUID, float maxSize)
+  {
+    if (!ctx.thumbnails)return;
+    auto thumb = ctx.thumbnails->getModelTexture(modelUUID);
+    float w = std::min(ImGui::GetContentRegionAvail().x - 8_px, maxSize);
+    ImVec2 size{w, w};
+    if (!thumb) {
+      ImGui::Dummy(size);
+      ImVec2 rmin = ImGui::GetItemRectMin();
+      const char* txt = "Generating preview...";
+      ImVec2 ts = ImGui::CalcTextSize(txt);
+      ImGui::GetWindowDrawList()->AddText({rmin.x + (w - ts.x) * 0.5f, rmin.y + (w - ts.y) * 0.5f},
+        ImGui::GetColorU32(ImGuiCol_TextDisabled), txt);
+      return;
+    }
+    ImVec2 rmin = ImGui::GetCursorScreenPos();
+    ImVec2 uv0, uv1;
+    ctx.thumbnails->getScrubUV(rmin, {rmin.x + size.x, rmin.y + size.y}, uv0, uv1);
+    ImGui::Image(ImTextureRef(thumb), size, uv0, uv1);
+  }
+
+  void drawPrefabPreview(const Project::AssetManagerEntry *asset)
+  {
+    auto prefab = ctx.project->getAssets().getPrefabByUUID(asset->getUUID());
+    if (!prefab) {
+      ImGui::TextDisabled("Prefab could not be loaded");
+      return;
+    }
+
+    PrefabInfo info{};
+    collectPrefabInfo(prefab->obj, info);
+
+    // The thumbnail shows the prefab's first model (hover + move the mouse to spin it).
+    // Other parts of the prefab (lights, colliders, code) have no visual preview.
+    static uint64_t shownModelIdx = 0;
+    static uint64_t shownForPrefab = 0;
+    if (shownForPrefab != asset->getUUID()) {
+      shownForPrefab = asset->getUUID();
+      shownModelIdx = 0;
+    }
+    if (shownModelIdx >= info.models.size())shownModelIdx = 0;
+
+    if (info.models.empty()) {
+      ImGui::TextDisabled("No model in this prefab");
+    } else {
+      drawModelThumbnail(info.models[shownModelIdx], 256_px);
+      if (info.models.size() > 1) {
+        auto shownModel = ctx.project->getAssets().getEntryByUUID(info.models[shownModelIdx]);
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x - 8_px, 256_px));
+        if (ImGui::BeginCombo("##prefabModel", shownModel ? shownModel->name.c_str() : "?")) {
+          for (size_t i = 0; i < info.models.size(); ++i) {
+            auto m = ctx.project->getAssets().getEntryByUUID(info.models[i]);
+            ImGui::PushID((int)i);
+            if (ImGui::Selectable(m ? m->name.c_str() : "(missing model)", i == shownModelIdx)) {
+              shownModelIdx = i;
+            }
+            ImGui::PopID();
+          }
+          ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("This prefab uses several models, pick which one to preview");
+      }
+    }
+
+    if (ImGui::BeginTable("PrefabInfo", 2)) {
+      auto row = [](const char* label, const std::string &value) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::TableSetColumnIndex(1);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(value.c_str());
+      };
+      row("Root", prefab->obj.name);
+      row("Objects", std::to_string(info.objectCount));
+      row("Models", std::to_string(info.models.size()));
+      row("Triangles", std::to_string(info.triCount));
+      row("Textures", std::to_string(info.textures.size()));
+      ImGui::EndTable();
+    }
+
+    if (!info.componentCounts.empty() && ImGui::TreeNodeEx("Components", ImGuiTreeNodeFlags_DefaultOpen)) {
+      for (const auto &[name, count] : info.componentCounts) {
+        if (count > 1) ImGui::BulletText("%s  x%u", name.c_str(), count);
+        else ImGui::BulletText("%s", name.c_str());
+      }
+      ImGui::TreePop();
+    }
+
+    if (!info.models.empty() && ImGui::TreeNodeEx("Model Assets", ImGuiTreeNodeFlags_DefaultOpen)) {
+      for (auto uuid : info.models) {
+        auto m = ctx.project->getAssets().getEntryByUUID(uuid);
+        ImGui::PushID((int)(uuid & 0xFFFFFFFF));
+        if (ImGui::Selectable(m ? m->name.c_str() : "(missing model)")) {
+          if (m) ctx.selAssetUUID = uuid; // jump to the model asset
+        }
+        ImGui::SetItemTooltip("Select model asset");
+        ImGui::PopID();
+      }
+      ImGui::TreePop();
+    }
   }
 
   void drawAudioPreview(const Project::AssetManagerEntry *asset)
@@ -309,6 +455,9 @@ void Editor::AssetInspector::draw() {
       if(ImGui::Button(ICON_MDI_PENCIL " Open Model Editor")) {
         ctx.editorScene->openModelEditor(asset->getUUID());
       }
+    }
+    if (asset->type == FileType::PREFAB) {
+      drawPrefabPreview(asset);
     }
     if (asset->type == FileType::AUDIO) {
       drawAudioPreview(asset);

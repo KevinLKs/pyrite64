@@ -270,6 +270,16 @@ the material looked right in the editor and drew through geometry in front of it
 218 models): none have material overrides saved, so nothing changes until someone sets one.
 
 Upstream has the same code; reported as HailToDodongo/pyrite64#364 (bug report only, no upstream PR).
+
+## 20. Editor usability, Model Editor 3D preview & SummerCart64 deploy (2026-12-17)
+
+Ported from `DrawCalls/pyrite64` (PR #1, #3, #4; BSP brush blockout PR #2 intentionally skipped). Editor-only: no N64 engine or scene/project format changes.
+
+- **Model Editor 3D preview & material isolation (`src/editor/modelPreview.{h,cpp}`, `src/editor/pages/parts/assets/modelEditor.{h,cpp}`, `src/renderer/n64Mesh.{h,cpp}`):** Collapsible orbit/pan/zoom preview above the material list with wireframe toggle, reset button, drag-resize handle, and material isolation (picking a material or hovering a material header draws only that material solid and the rest wireframe).
+- **Viewport stats overlay & wireframe mode (`src/editor/pages/parts/viewport3D.{h,cpp}`, `src/renderer/pipeline.{h,cpp}`, `src/renderer/scene.{h,cpp}`, `src/renderer/n64Mesh.cpp`):** Toggleable live HUD showing drawn triangles, unique textures, and draw calls for the viewport, plus a line-fill wireframe overlay.
+- **Editable camera speed & prefab previews (`src/editor/pages/parts/viewport3D.cpp`, `src/editor/pages/parts/assetInspector.cpp`, `src/editor/pages/parts/assetsBrowser.cpp`):** Drag/type camera speed field in the viewport toolbar (right-click resets, also drives right+left-mouse fly-forward); turntable preview + object/model/triangle/texture/component counts for prefabs in the Asset Inspector, and visibility-guarded prefab thumbnails in the Assets Browser (preserving lazy loading).
+- **SummerCart64 USB upload & SD card copy (`src/editor/actions.h`, `src/editor/globalActions.cpp`, `src/editor/keymap.{h,cpp}`, `src/editor/preferences.{h,cpp}`, `src/editor/pages/parts/preferenceOverlay.cpp`, `src/editor/pages/editorScene.cpp`, `src/main.cpp`, `src/utils/proc.{h,cpp}`):** `Build > Build & Upload to SC64` (`sc64deployer upload`, Shift+F12 / Ctrl+Alt+B) and `Build > Build & Copy to SC64 SD Card` (`sc64deployer sd upload`, declining automatically if the console is powered on), configured under Preferences > SummerCart64.
+
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.
@@ -307,3 +317,7 @@ Project files written by this fork are the same format as upstream's, so a proje
 - [x] Open the Viridian Forest scene and look at the trail near the gatehouse (about 64-80 m from the origin): no fine stripes, and it matches the ROM.
 - [x] A Fast64 Transparent Decal material (Poke64 `tt_dirt_decal_xlu`) shows Z-Offset -64 in the model editor and draws flush on the ground in ares with no z-fighting.
 - [ ] A material with the Depth override set to Read+Write is hidden behind an opaque object in front of it in ares, as in the editor viewport.
+- [ ] Model Editor shows an interactive 3D preview above the material list; hovering or picking a material isolates it while the rest draws wireframe.
+- [ ] Viewport toolbar toggles show live triangle/texture/draw-call stats and wireframe overlay, and the camera speed drag field adjusts fly speed (right-click resets to 1.00x).
+- [ ] Prefabs show a turntable preview and object/tri/texture/component counts in the Asset Inspector, and visible prefabs show their first model's thumbnail in the Assets Browser.
+- [ ] Preferences > SummerCart64 configures `sc64deployer` path, upload args, and SD folder; Build menu shows Upload to SC64 and Copy to SC64 SD Card.

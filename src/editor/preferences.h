@@ -36,6 +36,11 @@ namespace Editor
     bool mouseWheelModifiesSpeed = false;
     bool viewportLockMode = false;
     glm::vec3 colliderColor{0.0f, 0.0f, 0.0f};
+    // SummerCart64 flashcart upload (Build > Build & Upload to SC64)
+    std::string pathSC64Deployer{"sc64deployer"};
+    std::string sc64UploadArgs{};
+    // SD card folder used by Build > Build & Copy to SC64 SD Card (must exist on the card)
+    std::string sc64SdFolder{"/"};
 
     void load();
     void save();

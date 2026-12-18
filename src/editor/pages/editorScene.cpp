@@ -477,6 +477,11 @@ void Editor::Scene::draw()
       {
         if(ImGui::MenuItem(ICON_MDI_HAMMER " Build"))Actions::call(Actions::Type::PROJECT_BUILD);
         if(ImGui::MenuItem(ICON_MDI_PLAY " Build & Run"))Actions::call(Actions::Type::PROJECT_BUILD, "run");
+        if(ImGui::MenuItem(ICON_MDI_USB " Build & Upload to SC64"))Actions::call(Actions::Type::PROJECT_BUILD_SC64);
+        ImGui::SetItemTooltip("Builds the ROM and boots it on a SummerCart64 connected over USB (sc64deployer)");
+        if(ImGui::MenuItem(ICON_MDI_SD " Build & Copy to SC64 SD Card"))Actions::call(Actions::Type::PROJECT_BUILD_SC64_SD);
+        ImGui::SetItemTooltip("Builds the ROM and saves it onto the SummerCart64's SD card over USB.\n"
+          "Turn the console off first. The ROM stays on the cart after power-off.");
         if(ImGui::MenuItem(ICON_MDI_BROOM " Clean"))Actions::call(Actions::Type::PROJECT_CLEAN);
         ImGui::Separator();
         if(ImGui::MenuItem(ICON_MDI_MICROSOFT_VISUAL_STUDIO_CODE " VSCode Setup"))Actions::call(Actions::Type::PROJECT_GEN_VSCODE);
