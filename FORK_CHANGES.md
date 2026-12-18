@@ -288,6 +288,17 @@ Editor-only: no N64 engine or file format changes.
 - **The Model Editor saves its placeholder slots** (`src/editor/pages/parts/assets/modelEditor.cpp`): it stored the override before numbering the slots, so the `.conf` kept 0 for every texture and the next reload lost the numbers. Models saved with duplicates are repaired when opened in the Model Editor; save to keep it.
 - **A valid slot number never changes** when another texture is added or removed, because game code addresses textures by it. Unused numbers can therefore be left in between. `materialInstance.cpp` writes an empty entry for an unused slot below a used one (the runtime indexes the list by slot), and the viewport preview (`src/renderer/n64Mesh.cpp`) reads the slot from the texture instead of counting.
 
+## 22. The tiny3d edit is kept as a patch (2026-12-17)
+
+`vendored/tiny3d` is a submodule that points at the original repo, so the texture lookup edit in `materialParser.cpp` (the `findTexture()` change described above) can't be committed here directly. It is saved as `patches/tiny3d.patch`, made against tiny3d `6f5ac0ba`. After a fresh clone, and before building, run from the repo root:
+
+```
+git submodule update --init --recursive
+git -C vendored/tiny3d apply ../../patches/tiny3d.patch
+```
+
+After editing tiny3d again, refresh it from Git Bash with `git -C vendored/tiny3d diff --binary > patches/tiny3d.patch`. When the submodule is bumped, re-apply the patch and save it again.
+
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.

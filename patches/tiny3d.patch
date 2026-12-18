@@ -1,0 +1,190 @@
+diff --git a/tools/gltf_importer/src/parser/materialParser.cpp b/tools/gltf_importer/src/parser/materialParser.cpp
+index f41b466..94f22e9 100644
+--- a/tools/gltf_importer/src/parser/materialParser.cpp
++++ b/tools/gltf_importer/src/parser/materialParser.cpp
+@@ -10,6 +10,12 @@
+ 
+ #include "../lib/lodepng.h"
+ #include "../lib/json.hpp"
++
++#include <algorithm>
++#include <cctype>
++#include <chrono>
++#include <mutex>
++#include <unordered_map>
+ using json = nlohmann::json;
+ 
+ namespace {
+@@ -38,6 +44,119 @@ namespace {
+     param.shift = tex["shift"].get<int8_t>();
+   }
+ 
++  // Blender appends ".001" etc. to a renamed or duplicated image: "grass.png.001" -> "grass.png".
++  // An image whose name lost its extension ("vgym_stone.ci4") gets ".png" back.
++  std::string cleanTexName(const std::string &name)
++  {
++    std::string res = fs::path(name).filename().string();
++    auto pos = res.find(".png.");
++    if(pos != std::string::npos)res = res.substr(0, pos + 4);
++    else if(!res.ends_with(".png"))res += ".png";
++    return res;
++  }
++
++  std::string lowerStr(std::string s)
++  {
++    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c){ return (char)std::tolower(c); });
++    return s;
++  }
++
++  bool isFile(const fs::path &p)
++  {
++    std::error_code ec;
++    return fs::is_regular_file(p, ec);
++  }
++
++  /**
++   * Every PNG under assets/, by lower-case filename. Built once and reused for all
++   * models, and rebuilt when a lookup misses and the scan is a few seconds old
++   * (the editor stays open while new textures are added).
++   */
++  struct TextureScanCache
++  {
++    std::mutex mtx{};
++    std::string root{};
++    std::chrono::steady_clock::time_point time{};
++    std::unordered_map<std::string, std::vector<std::string>> byName{};
++
++    void scan(const std::string &assetRoot)
++    {
++      byName.clear();
++      root = assetRoot;
++      time = std::chrono::steady_clock::now();
++      std::error_code ec;
++      auto opts = fs::directory_options::skip_permission_denied;
++      for(auto it = fs::recursive_directory_iterator(assetRoot, opts, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
++        if(it->path().extension() != ".png")continue;
++        // runtime paths use forward slashes, keep the same here
++        byName[lowerStr(it->path().filename().string())].push_back(it->path().generic_string());
++      }
++      for(auto &[name, paths] : byName)std::sort(paths.begin(), paths.end());
++    }
++
++    std::vector<std::string> find(const std::string &assetRoot, const std::string &name)
++    {
++      std::lock_guard lock{mtx};
++      bool fresh = false;
++      if(root != assetRoot) { scan(assetRoot); fresh = true; }
++
++      auto key = lowerStr(name);
++      auto it = byName.find(key);
++      bool stale = it == byName.end() || !isFile(it->second.front());
++      if(stale && !fresh && std::chrono::steady_clock::now() - time > std::chrono::seconds(3)) {
++        scan(assetRoot);
++        it = byName.find(key);
++      }
++      if(it == byName.end())return {};
++      return it->second;
++    }
++  };
++
++  TextureScanCache textureScanCache{};
++
++  /**
++   * Finds a model's texture. Order:
++   *  1. next to the model (the name as Blender wrote it, then without a ".001" suffix)
++   *  2. for each folder from the model's folder up to assets/: <folder>/textures/ and <folder>/shared/textures/
++   *     (the closest folder wins, so an area can override a shared texture of the same name)
++   *  3. anywhere under assets/ (cached scan), with a warning since that hides misplaced textures
++   * Returns an empty string if nothing was found.
++   */
++  std::string findTexture(const T3DM::Config &config, const fs::path &gltfDir, const std::string &texName)
++  {
++    std::string name = cleanTexName(texName);
++    fs::path modelDir = fs::absolute(gltfDir).lexically_normal();
++
++    if(isFile(modelDir / texName))return (modelDir / texName).generic_string();
++    if(isFile(modelDir / name))return (modelDir / name).generic_string();
++
++    if(config.assetPathFull.empty())return {};
++    fs::path root = fs::absolute(config.assetPathFull).lexically_normal();
++
++    auto rel = modelDir.lexically_relative(root);
++    bool insideAssets = !rel.empty() && *rel.begin() != "..";
++    if(insideAssets) {
++      for(fs::path dir = modelDir; ; dir = dir.parent_path()) {
++        for(auto sub : {"textures", "shared/textures"}) {
++          auto p = dir / fs::path(sub) / name;
++          if(isFile(p))return p.lexically_normal().generic_string();
++        }
++        if(dir == root || !dir.has_parent_path() || dir.parent_path() == dir)break;
++      }
++    }
++
++    auto paths = textureScanCache.find(root.string(), name);
++    if(paths.empty())return {};
++
++    printf("Warning: texture %s for model in %s is not next to it or in a textures/ or shared/textures/ folder above it, using %s\n",
++      name.c_str(), modelDir.generic_string().c_str(), paths.front().c_str());
++    if(paths.size() > 1) {
++      printf("Warning: %d textures are named %s, using the first:\n", (int)paths.size(), name.c_str());
++      for(auto &p : paths)printf("  %s\n", p.c_str());
++    }
++    return paths.front();
++  }
++
+   void readMaterialFromJson(const T3DM::Config &config, T3DM::MaterialTexture &material, const json &tex, const fs::path &gltfPath)
+   {
+     if(tex.contains("S"))readMaterialTileAxisFromJson(material.s, tex["S"]);
+@@ -72,44 +191,18 @@ namespace {
+     {
+       material.texPath = tex["tex"]["name"].get<std::string>();
+       if(material.texPath[0] != '/') {
+-        material.texPath = (gltfPath / fs::path(material.texPath)).string();
++        std::string texName = material.texPath;
++        material.texPath = (gltfPath / fs::path(texName)).string();
++
++        // Look next to the model, then in textures/ and shared/textures/ of each
++        // folder from the model up to assets/, then in a cached scan of assets/.
++        auto found = findTexture(config, gltfPath, texName);
++        if(!found.empty())material.texPath = found;
+ 
+         std::vector<unsigned char> image; // pixels
+         auto error = lodepng::decode(image, material.texWidth, material.texHeight, material.texPath);
+         if(error) {
+-          std::vector<std::string> scannedTextures{};
+-          // texture not found, try finding another one with the same name
+-          if(!scannedTextures.size()) {
+-            if(config.verbose)printf("Scanning textures...\n");
+-            for(auto &entry : fs::recursive_directory_iterator(config.assetPathFull)) {
+-              if(entry.path().extension() == ".png") {
+-                std::string filePath = entry.path().string();
+-                // force linux forward slashes, runtime paths are forced to used that too
+-                std::replace(filePath.begin(), filePath.end(), '\\', '/');
+-                scannedTextures.push_back(filePath);
+-                if(config.verbose)printf("Found texture: %s\n", filePath.c_str());
+-              }
+-            }
+-          }
+-
+-          std::string pngName = std::string{"/"} + fs::path(material.texPath).filename().string();
+-          // sometimes blender appends ".001" to the name if re-named or duped
+-          if(pngName.find(".png.") != std::string::npos) {
+-            pngName = pngName.substr(0, pngName.find(".png") + 4);
+-          }
+-
+-          // check if any end with the name
+-          for(auto &path : scannedTextures) {
+-            if(path.ends_with(pngName)) {
+-              material.texPath = path;
+-              error = lodepng::decode(image, material.texWidth, material.texHeight, material.texPath);
+-              break;
+-            }
+-          }
+-
+-          if(error) {
+-            printf("Error loading texture %s: %s\n", pngName.c_str(), lodepng_error_text(error));
+-          }
++          printf("Error loading texture %s: %s\n", cleanTexName(texName).c_str(), lodepng_error_text(error));
+         }
+       }
+       //printf("Loaded Texture %s, size: %dx%d\n", material.texPath.c_str(), material.texWidth, material.texHeight);
