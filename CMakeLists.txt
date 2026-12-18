@@ -386,11 +386,13 @@ if(PYRITE64_BUILD_TESTS)
         tests/codeParser.cpp
         tests/layer.cpp
         tests/inputMap.cpp
+        tests/regexMatcher.cpp
         src/project/inputMap.cpp
         src/utils/codeParser.cpp
         src/utils/logger.cpp
+        vendored/tiny-regex-c/re.c
     )
-    target_include_directories(pyrite64_tests PRIVATE src vendored/doctest vendored/glm vendored/SHA256/include vendored/tiny3d/tools/gltf_importer/src/lib)
+    target_include_directories(pyrite64_tests PRIVATE src vendored vendored/doctest vendored/glm vendored/SHA256/include vendored/tiny3d/tools/gltf_importer/src/lib)
     add_test(NAME pyrite64_tests COMMAND pyrite64_tests)
 endif()
 

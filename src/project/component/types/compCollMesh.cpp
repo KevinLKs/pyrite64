@@ -74,7 +74,12 @@ namespace Project::Component::CollMesh
     // the entire mesh is converted by default.
     // generate a unique file for that instance (and do so via a hash to allow sharing)
     auto meshes = data.filter.filterT3DM(t3dm->model.t3dm.modelsNoMat, obj, false);
-    if(meshes.empty()) { // take all by default
+    auto &filterStr = data.filter.meshFilter.resolve(obj.propOverrides);
+    if(meshes.empty() && !filterStr.empty()) {
+      throw std::runtime_error("Collision-Mesh '" + entry.name + "' on object '" + obj.name
+        + "': filter '" + filterStr + "' matches no mesh in '" + t3dm->name + "'");
+    }
+    if(meshes.empty()) { // no filter: take all by default
       for(uint32_t i=0; i<t3dm->model.t3dm.modelsNoMat.size(); ++i) {
         meshes.push_back(i);
       }

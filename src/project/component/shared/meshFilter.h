@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <vector>
 #include <string>
-#include "tiny-regex-c/re.h"
 
 #include "../../../utils/prop.h"
 #include "tiny3d/tools/gltf_importer/src/structs.h"

@@ -299,6 +299,13 @@ git -C vendored/tiny3d apply ../../patches/tiny3d.patch
 
 After editing tiny3d again, refresh it from Git Bash with `git -C vendored/tiny3d diff --binary > patches/tiny3d.patch`. When the submodule is bumped, re-apply the patch and save it again.
 
+## 23. Mesh filters no longer clash with the editor window during a build (2026-12-18)
+
+Editor-only: no N64 engine or file format changes. The bug is in upstream too (checked against `ce75156` and upstream of 2026-12-15).
+
+- **The clash:** tiny-regex compiles every pattern into one static buffer. Builds run on their own thread while the viewport keeps filtering meshes, so a filter could now and then return wrong meshes or none. `src/utils/regexMatcher.h` now holds a lock while a pattern is in use; `meshFilter.cpp` goes through it. New test: `tests/regexMatcher.cpp`.
+- **No silent fallback** (`src/project/component/types/compCollMesh.cpp`): a Collision-Mesh whose filter matches nothing used to be built from the whole model. The build now stops and names the component, object, filter and model. An empty filter still means the whole model.
+
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.
@@ -342,3 +349,4 @@ Project files written by this fork are the same format as upstream's, so a proje
 - [ ] Preferences > SummerCart64 configures `sc64deployer` path, upload args, and SD folder; Build menu shows Upload to SC64 and Copy to SC64 SD Card.
 - [x] Set two textures of one material and one of another to Tile, save, reload assets: the slots are 0, 1, 2 in the `.conf` and after the reload.
 - [ ] A model with an unused slot below a used one scrolls the right texture in ares.
+- [x] Build (CLI) with a Collision-Mesh filter that matches nothing: it stops with the component, object and filter named.

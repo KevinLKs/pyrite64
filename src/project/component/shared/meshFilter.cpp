@@ -5,6 +5,7 @@
 #include "meshFilter.h"
 
 #include "../../scene/object.h"
+#include "../../../utils/regexMatcher.h"
 
 namespace Project::Component::Shared
 {
@@ -17,7 +18,7 @@ namespace Project::Component::Shared
     auto &filter = meshFilter.resolve(obj.propOverrides);
     if(filter.empty())return cache;
 
-    auto pattern = re_compile(filter.c_str());
+    Utils::RegexMatcher matcher{filter};
 
     uint32_t idx = 0;
     for(auto &mesh : models)
@@ -27,9 +28,7 @@ namespace Project::Component::Shared
         fullName += "@" + mesh.materialName;
       }
 
-      int match_length{};
-      int match_idx = re_matchp(pattern, fullName.c_str(), &match_length);
-      if (match_idx != -1) {
+      if (matcher.matches(fullName)) {
         cache.push_back(idx);
       }
       ++idx;
