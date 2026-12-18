@@ -15,6 +15,7 @@
 *   scene.createPrefab(uuid, subDir?) / scene.unpackPrefab(uuid)
 *   project.config() / project.setConfig(patch)
 *   assets.list(type?) / assets.get(uuid) / assets.config(uuid) / assets.setConfig(uuid, patch)
+*   assets.materials(uuid, name?) / assets.setMaterial(uuid, name, {...} | null)
 *   assets.createScript(name, isGlobal = false, subDir?) / assets.createNodeGraph(name)
 *   components.list()
 *   console.read(maxChars?)
@@ -30,6 +31,7 @@
 #include "../../../project/scene/scene.h"
 #include "../../../project/assetManager.h"
 #include "../../../project/component/components.h"
+#include "../../../n64/libdragon.h"
 #include "../../../utils/logger.h"
 #include "../../../utils/fs.h"
 #include "../../../project/project.h"
@@ -39,6 +41,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
+#include <map>
 #include <string>
 
 using namespace Editor::ScriptHost;
@@ -971,6 +974,171 @@ namespace
     return fromJson(c, j);
   }
 
+  //########// model materials //########//
+
+  constexpr struct { const char *name; uint32_t flag; } MAT_FLAG_NAMES[] = {
+    {"cullBack",  T3D::FLAG_CULL_BACK},
+    {"cullFront", T3D::FLAG_CULL_FRONT},
+    {"unlit",     T3D::FLAG_NO_LIGHT},
+  };
+
+  // the saved form of a material, plus readable names for the draw flags people actually change
+  Json materialJson(const Project::Assets::Material &mat)
+  {
+    auto j = mat.serialize();
+    for(auto &f : MAT_FLAG_NAMES)j[f.name] = (mat.drawFlags.value & f.flag) != 0;
+    return j;
+  }
+
+  // returns the model's entry, or null with a JS exception set
+  Project::AssetManagerEntry* getModelEntry(JSContext *c, JSValueConst v)
+  {
+    if(!ctx.project) { JS_ThrowReferenceError(c, "no project loaded"); return nullptr; }
+    uint64_t uuid{};
+    if(!readU64(c, v, uuid)) { JS_ThrowTypeError(c, "expected a model asset UUID"); return nullptr; }
+    auto *e = ctx.project->getAssets().getEntryByUUID(uuid); // parses the model if needed
+    if(!e) { JS_ThrowReferenceError(c, "asset not found"); return nullptr; }
+    if(e->type != Project::FileType::MODEL_3D) { JS_ThrowTypeError(c, "asset is not a model"); return nullptr; }
+    return e;
+  }
+
+  // Merges a patch into a serialized material. Only known keys of the same kind are accepted, so a
+  // typo can't be silently ignored. Returns an error text, empty if fine.
+  std::string mergeMaterialPatch(Json &mat, const Json &patch, const std::string &path)
+  {
+    for(auto &[key, val] : patch.items())
+    {
+      auto name = path + key;
+      if(key == "isCustom" || key == "texUUID" || key == "texSize" || (!path.empty() && key == "set")) {
+        return "'" + name + "' can't be changed here";
+      }
+      if(!mat.contains(key))return "unknown material property '" + name + "'";
+      auto &dst = mat[key];
+
+      if(dst.is_object()) {
+        if(!val.is_object())return "'" + name + "' must be an object";
+        auto err = mergeMaterialPatch(dst, val, name + ".");
+        if(!err.empty())return err;
+        continue;
+      }
+      if(dst.is_array()) {
+        if(!val.is_array() || val.size() != dst.size())return "'" + name + "' must be an array of " + std::to_string(dst.size());
+        for(auto &n : val)if(!n.is_number())return "'" + name + "' must contain numbers";
+      } else if(dst.is_boolean()) {
+        if(!val.is_boolean())return "'" + name + "' must be true or false";
+      } else if(!val.is_number_integer()) {
+        return "'" + name + "' must be a whole number";
+      }
+      dst = val;
+
+      // a value only has an effect with its "...Set" toggle on, so turn it on unless told otherwise
+      auto setKey = key + "Set";
+      if(mat.contains(setKey) && !patch.contains(setKey))mat[setKey] = true;
+    }
+    return {};
+  }
+
+  // assets.materials(uuid, name?) -> {name: {...}} or one material
+  JSValue assetsMaterials(JSContext *c, JSValueConst, int argc, JSValueConst *argv)
+  {
+    if(argc < 1)return JS_ThrowTypeError(c, "materials expects (modelUUID, name?)");
+    auto *e = getModelEntry(c, argv[0]);
+    if(!e)return JS_EXCEPTION;
+
+    if(argc > 1 && JS_IsString(argv[1])) {
+      auto it = e->model.materials.find(toString(argv[1], c));
+      if(it == e->model.materials.end())return JS_ThrowReferenceError(c, "material not found");
+      return fromJson(c, materialJson(it->second));
+    }
+    Json res = Json::object();
+    for(auto &[name, mat] : e->model.materials)res[name] = materialJson(mat);
+    return fromJson(c, res);
+  }
+
+  // assets.setMaterial(uuid, name, patch) overrides single values of a material, starting from what was
+  // imported (or from the existing override). null removes the override. Same data as the Model Editor.
+  JSValue assetsSetMaterial(JSContext *c, JSValueConst, int argc, JSValueConst *argv)
+  {
+    if(argc < 3 || !JS_IsString(argv[1]))return JS_ThrowTypeError(c, "setMaterial expects (modelUUID, name, {...} | null)");
+    auto *e = getModelEntry(c, argv[0]);
+    if(!e)return JS_EXCEPTION;
+    auto &assets = ctx.project->getAssets();
+    auto name = toString(argv[1], c);
+
+    auto it = e->model.materials.find(name);
+    if(it == e->model.materials.end())return JS_ThrowReferenceError(c, "material '%s' not found in this model", name.c_str());
+
+    if(JS_IsNull(argv[2])) {
+      auto src = e->model.t3dm.materials.find(name);
+      if(src == e->model.t3dm.materials.end())return JS_ThrowInternalError(c, "imported material is missing");
+      it->second.fromT3D(assets, src->second);
+      if(e->conf.data.is_object() && e->conf.data.contains("materials"))e->conf.data["materials"].erase(name);
+      assets.markAssetMetaDirty(e->getUUID());
+      return fromJson(c, materialJson(it->second));
+    }
+
+    Json patch{};
+    if(!readJsonArg(c, argv[2], patch) || !patch.is_object())return JS_ThrowTypeError(c, "patch must be an object, or null");
+
+    auto mat = it->second.serialize();
+    for(auto &f : MAT_FLAG_NAMES) {
+      if(!patch.contains(f.name))continue;
+      if(!patch[f.name].is_boolean())return JS_ThrowTypeError(c, "'%s' must be true or false", f.name);
+      if(patch.contains("drawFlags"))return JS_ThrowTypeError(c, "use either drawFlags or '%s'", f.name);
+      auto flags = mat["drawFlags"].get<uint32_t>();
+      mat["drawFlags"] = patch[f.name].get<bool>() ? (flags | f.flag) : (flags & ~f.flag);
+      patch.erase(f.name);
+    }
+    auto err = mergeMaterialPatch(mat, patch, "");
+    if(!err.empty())return JS_ThrowTypeError(c, "%s", err.c_str());
+
+    // Placeholder slots: the runtime finds a texture by its slot number, so each one has to be unique
+    // within the model. Only overridden materials count, the others can't have a placeholder.
+    using Tex = Project::Assets::MaterialTex;
+    std::map<int, std::string> used{};
+    for(auto &[otherName, other] : e->model.materials) {
+      if(otherName == name || !other.isCustom.value)continue;
+      if(other.tex0.dynType.value)used[other.tex0.dynPlaceholder.value] = otherName + " tex0";
+      if(other.tex1.dynType.value)used[other.tex1.dynPlaceholder.value] = otherName + " tex1";
+    }
+    // explicit numbers first, so an automatic one never takes a slot asked for in the same call
+    for(bool automatic : {false, true}) {
+      for(const char *tex : {"tex0", "tex1"}) {
+        int type = mat[tex]["dynType"].get<int>();
+        if(type < Tex::DYN_TYPE_NONE || type > Tex::DYN_TYPE_FULL)return JS_ThrowRangeError(c, "'%s.dynType' must be 0 (none), 1 (tile) or 2 (texture + tile)", tex);
+        if(type == Tex::DYN_TYPE_NONE)continue;
+        if(!mat[tex]["set"].get<bool>())return JS_ThrowTypeError(c, "'%s' has no texture in this material", tex);
+
+        bool asked = patch.contains(tex) && patch[tex].contains("dynPlaceholder");
+        bool wasDyn = (tex[3] == '0' ? it->second.tex0 : it->second.tex1).dynType.value != 0;
+        if((!asked && !wasDyn) != automatic)continue;
+
+        int slot = mat[tex]["dynPlaceholder"].get<int>();
+        if(automatic) {
+          slot = 0;
+          while(used.contains(slot))++slot;
+          mat[tex]["dynPlaceholder"] = slot;
+        }
+        if(slot < 0 || slot >= Tex::MAX_PLACEHOLDERS)return JS_ThrowRangeError(c, "'%s': slot %d is outside 0..%d", tex, slot, Tex::MAX_PLACEHOLDERS - 1);
+        if(used.contains(slot))return JS_ThrowRangeError(c, "'%s': slot %d is already used by %s", tex, slot, used[slot].c_str());
+        used[slot] = name + " " + tex;
+      }
+    }
+
+    Project::Assets::Material updated{};
+    try {
+      mat["isCustom"] = true;
+      updated.deserialize(mat);
+    } catch(const std::exception &ex) {
+      return JS_ThrowTypeError(c, "bad value: %s", ex.what());
+    }
+    it->second = updated;
+    if(!e->conf.data.is_object())e->conf.data = Json::object();
+    e->conf.data["materials"][name] = updated.serialize();
+    assets.markAssetMetaDirty(e->getUUID());
+    return fromJson(c, materialJson(updated));
+  }
+
   JSValue assetsCreateScript(JSContext *c, JSValueConst, int argc, JSValueConst *argv)
   {
     if(!ctx.project)return JS_ThrowReferenceError(c, "no project loaded");
@@ -1030,6 +1198,8 @@ namespace
     JS_CFUNC_DEF("get", 1, assetsGet),
     JS_CFUNC_DEF("config", 1, assetsConfig),
     JS_CFUNC_DEF("setConfig", 2, assetsSetConfig),
+    JS_CFUNC_DEF("materials", 2, assetsMaterials),
+    JS_CFUNC_DEF("setMaterial", 3, assetsSetMaterial),
     JS_CFUNC_DEF("createScript", 3, assetsCreateScript),
     JS_CFUNC_DEF("createNodeGraph", 1, assetsCreateNodeGraph),
   };
