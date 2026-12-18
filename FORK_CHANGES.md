@@ -280,6 +280,14 @@ Ported from `DrawCalls/pyrite64` (PR #1, #3, #4; BSP brush blockout PR #2 intent
 - **Editable camera speed & prefab previews (`src/editor/pages/parts/viewport3D.cpp`, `src/editor/pages/parts/assetInspector.cpp`, `src/editor/pages/parts/assetsBrowser.cpp`):** Drag/type camera speed field in the viewport toolbar (right-click resets, also drives right+left-mouse fly-forward); turntable preview + object/model/triangle/texture/component counts for prefabs in the Asset Inspector, and visibility-guarded prefab thumbnails in the Assets Browser (preserving lazy loading).
 - **SummerCart64 USB upload & SD card copy (`src/editor/actions.h`, `src/editor/globalActions.cpp`, `src/editor/keymap.{h,cpp}`, `src/editor/preferences.{h,cpp}`, `src/editor/pages/parts/preferenceOverlay.cpp`, `src/editor/pages/editorScene.cpp`, `src/main.cpp`, `src/utils/proc.{h,cpp}`):** `Build > Build & Upload to SC64` (`sc64deployer upload`, Shift+F12 / Ctrl+Alt+B) and `Build > Build & Copy to SC64 SD Card` (`sc64deployer sd upload`, declining automatically if the console is powered on), configured under Preferences > SummerCart64.
 
+## 21. Material script commands and Model Editor slot fix (2026-12-17)
+
+Editor-only: no N64 engine or file format changes.
+
+- **Scripts can read and override model materials** (`src/editor/script/impl/sceneApi.cpp`): `assets.materials(uuid, name?)` returns a model's materials as imported, with any override applied. `assets.setMaterial(uuid, name, {...})` changes single values on top of that, e.g. `{cullBack: true}` or `{tex0: {dynType: 1}}` (picks a free slot); `null` removes the override. Unknown keys, wrong types and slots that are out of range or already used are refused.
+- **The Model Editor saves its placeholder slots** (`src/editor/pages/parts/assets/modelEditor.cpp`): it stored the override before numbering the slots, so the `.conf` kept 0 for every texture and the next reload lost the numbers. Models saved with duplicates are repaired when opened in the Model Editor; save to keep it.
+- **A valid slot number never changes** when another texture is added or removed, because game code addresses textures by it. Unused numbers can therefore be left in between. `materialInstance.cpp` writes an empty entry for an unused slot below a used one (the runtime indexes the list by slot), and the viewport preview (`src/renderer/n64Mesh.cpp`) reads the slot from the texture instead of counting.
+
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.
@@ -321,3 +329,5 @@ Project files written by this fork are the same format as upstream's, so a proje
 - [ ] Viewport toolbar toggles show live triangle/texture/draw-call stats and wireframe overlay, and the camera speed drag field adjusts fly speed (right-click resets to 1.00x).
 - [ ] Prefabs show a turntable preview and object/tri/texture/component counts in the Asset Inspector, and visible prefabs show their first model's thumbnail in the Assets Browser.
 - [ ] Preferences > SummerCart64 configures `sc64deployer` path, upload args, and SD folder; Build menu shows Upload to SC64 and Copy to SC64 SD Card.
+- [x] Set two textures of one material and one of another to Tile, save, reload assets: the slots are 0, 1, 2 in the `.conf` and after the reload.
+- [ ] A model with an unused slot below a used one scrolls the right texture in ares.
