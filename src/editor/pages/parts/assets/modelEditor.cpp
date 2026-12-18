@@ -5,6 +5,7 @@
 #include "modelEditor.h"
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -322,7 +323,9 @@ bool Editor::ModelEditor::draw(ImGuiID defDockId)
         ImGui::PushID(id + 0xFF);
 
         ImTable::add("Placeholder");
+        bool wasDynamic = tex.dynType.value != 0;
         ImGui::Combo("##PH", &tex.dynType.value, "None\0" "Tile\0" "Texture + Tile\0");
+        if(!wasDynamic && tex.dynType.value)tex.dynPlaceholder.value = -1; // gets a free slot below
 
         if(tex.dynType.value == tex.DYN_TYPE_FULL) {
           ImTable::addProp("Size", tex.texSize);
@@ -451,9 +454,10 @@ bool Editor::ModelEditor::draw(ImGuiID defDockId)
 
   // Assign placeholder slot indices, capped at the runtime slot limit.
   // Fork change (2026-10-18): materials is an unordered_map, so numbering in iteration order
-  // could reshuffle slots (e.g. swap eye/mouth) just by opening the editor. Existing numbering
-  // is kept when it is already a valid 0..N-1 set; otherwise slots are renumbered in a stable
-  // order (current index, then material name, then tile).
+  // could reshuffle slots (e.g. swap eye/mouth) just by opening the editor.
+  // Fork change (2026-12-17): game code addresses a texture by its slot number, so a valid number
+  // never changes. Only a new texture (-1) or a duplicate gets a number: the lowest free one,
+  // in a stable order (material name, then tile). Gaps are fine, see MaterialInstance::build.
   placeholderOverflow = false;
   {
     struct DynTex { int cur; std::string name; int tile; Project::Assets::MaterialTex* tex; };
@@ -466,26 +470,46 @@ bool Editor::ModelEditor::draw(ImGuiID defDockId)
       if(mat.tex1.dynType.value)dyn.push_back({mat.tex1.dynPlaceholder.value, entry.first, 1, &mat.tex1});
     }
 
-    std::vector<bool> seen(dyn.size(), false);
-    bool valid = true;
-    for(auto &d : dyn) {
-      if(d.cur < 0 || d.cur >= (int)dyn.size() || seen[d.cur]) { valid = false; break; }
-      seen[d.cur] = true;
-    }
+    std::sort(dyn.begin(), dyn.end(), [](const DynTex &a, const DynTex &b) {
+      if(a.cur != b.cur)return a.cur < b.cur;
+      if(a.name != b.name)return a.name < b.name;
+      return a.tile < b.tile;
+    });
 
-    if(!valid) {
-      std::sort(dyn.begin(), dyn.end(), [](const DynTex &a, const DynTex &b) {
-        if(a.cur != b.cur)return a.cur < b.cur;
-        if(a.name != b.name)return a.name < b.name;
-        return a.tile < b.tile;
-      });
-      for(size_t i=0; i<dyn.size(); ++i)dyn[i].tex->dynPlaceholder.value = (int)i;
-    }
-
+    constexpr int MAX_SLOTS = Project::Assets::MaterialTex::MAX_PLACEHOLDERS;
+    std::array<bool, MAX_SLOTS> used{};
+    std::vector<DynTex*> unassigned{};
     for(auto &d : dyn) {
-      if(d.tex->dynPlaceholder.value >= Project::Assets::MaterialTex::MAX_PLACEHOLDERS) {
-        d.tex->dynType.value = Project::Assets::MaterialTex::DYN_TYPE_NONE;
+      if(d.cur < 0 || d.cur >= MAX_SLOTS || used[d.cur])unassigned.push_back(&d);
+      else used[d.cur] = true;
+    }
+    for(auto *d : unassigned) {
+      auto slot = (int)(std::find(used.begin(), used.end(), false) - used.begin());
+      if(slot >= MAX_SLOTS) {
+        d->tex->dynType.value = Project::Assets::MaterialTex::DYN_TYPE_NONE;
         placeholderOverflow = true;
+        continue;
+      }
+      used[slot] = true;
+      d->tex->dynPlaceholder.value = slot;
+    }
+
+    // The edit above was stored before the slots were known, so store them too. Otherwise they only
+    // exist in memory, and the next reload brings back whatever number was saved (usually 0 for all).
+    auto slotsDiffer = [](const nlohmann::json &savedMat, const char* key, const Project::Assets::MaterialTex &tex) {
+      auto saved = savedMat.find(key);
+      if(saved == savedMat.end() || !saved->is_object())return tex.dynType.value != 0;
+      return saved->value("dynType", 0) != tex.dynType.value
+        || (tex.dynType.value && saved->value("dynPlaceholder", 0) != tex.dynPlaceholder.value);
+    };
+    for(auto &d : dyn) {
+      auto &savedMats = model->conf.data["materials"];
+      auto saved = savedMats.find(d.name);
+      if(saved == savedMats.end())continue;
+      auto &mat = model->model.materials[d.name];
+      if(slotsDiffer(*saved, "tex0", mat.tex0) || slotsDiffer(*saved, "tex1", mat.tex1)) {
+        *saved = mat.serialize();
+        assetManager.markAssetMetaDirty(model->getUUID());
       }
     }
   }
