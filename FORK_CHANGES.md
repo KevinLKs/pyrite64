@@ -308,11 +308,21 @@ Editor-only: no N64 engine or file format changes. The bug is in upstream too (c
 
 ## 24. Three upstream fixes (2026-12-22)
 
-Cherry-picked from upstream `main`; the rest of upstream after `ad289c3` is not merged yet.
+Cherry-picked from upstream `main`; the rest of upstream after `ad289c3` is not merged yet, except 3D audio (section 25).
 
 - **Late frames** (`81daceb`, `n64/engine/src/vi/swapChain.cpp`): a frame that misses its deadline is shown on the next screen refresh instead of a full frame interval later.
 - **Particle buffers** (`93edbd8`, `ptxSystem.h`, `ptxSystem.cpp`): 16-bit particle systems now get a buffer of the right size, and removing a particle clears the right entry.
 - **Material draw flags** (`56c832e`, `src/build/t3dmBuilder.cpp`): a material whose override sets the color combiner gets its texture, shade and depth flags worked out from that combiner. Conflicted with section 17 only because both add functions in the same place; both are kept.
+
+## 25. 3D audio from upstream (2026-12-22)
+
+Cherry-picked from upstream `main` (`7a10696`). No conflicts with fork changes.
+
+- **Audio (3D)** component (ID 14): plays a sound at its object's position, with volume and left/right panning based on the listener. Mono files only.
+- **Audio Listener** component (ID 15): where sounds are heard from. For a third-person camera, set Position to the player and Rotation to Active Camera.
+- **From code:** `AudioManager::play3D()` and `Handle::setPosition()`.
+- **Looping changed:** every WAV is now loaded as loopable and `AudioManager` decides per playback (`play2D(asset, true)` loops). Don't call `wav64_play()` directly, because that sound would repeat forever.
+- **SDK:** needs a libdragon/RDK with `mixer_ch_set_loop`. The older libdragon in `vendored/` lacks it, but ROMs build with the installed SDK (`C:/msys64/pyrite64-sdk`), which has it.
 
 ## Known limits, compatibility and how to verify
 
