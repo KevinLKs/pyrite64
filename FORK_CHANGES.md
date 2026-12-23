@@ -306,6 +306,14 @@ Editor-only: no N64 engine or file format changes. The bug is in upstream too (c
 - **The clash:** tiny-regex compiles every pattern into one static buffer. Builds run on their own thread while the viewport keeps filtering meshes, so a filter could now and then return wrong meshes or none. `src/utils/regexMatcher.h` now holds a lock while a pattern is in use; `meshFilter.cpp` goes through it. New test: `tests/regexMatcher.cpp`.
 - **No silent fallback** (`src/project/component/types/compCollMesh.cpp`): a Collision-Mesh whose filter matches nothing used to be built from the whole model. The build now stops and names the component, object, filter and model. An empty filter still means the whole model.
 
+## 24. Three upstream fixes (2026-12-22)
+
+Cherry-picked from upstream `main`; the rest of upstream after `ad289c3` is not merged yet.
+
+- **Late frames** (`81daceb`, `n64/engine/src/vi/swapChain.cpp`): a frame that misses its deadline is shown on the next screen refresh instead of a full frame interval later.
+- **Particle buffers** (`93edbd8`, `ptxSystem.h`, `ptxSystem.cpp`): 16-bit particle systems now get a buffer of the right size, and removing a particle clears the right entry.
+- **Material draw flags** (`56c832e`, `src/build/t3dmBuilder.cpp`): a material whose override sets the color combiner gets its texture, shade and depth flags worked out from that combiner. Conflicted with section 17 only because both add functions in the same place; both are kept.
+
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.
