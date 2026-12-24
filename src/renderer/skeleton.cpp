@@ -75,7 +75,7 @@ Renderer::Skeleton::Skeleton(SDL_GPUDevice* device)
   boneMats.push_back(glm::identity<glm::mat4>());
 }
 
-void Renderer::Skeleton::update(SDL_GPUCopyPass &pass)
+void Renderer::Skeleton::updateMatrices()
 {
   for (size_t i = 0; i < bones.size(); i++)
   {
@@ -85,7 +85,11 @@ void Renderer::Skeleton::update(SDL_GPUCopyPass &pass)
        boneMats[i] = boneMats[bone.parentIdx] * boneMats[i];
     }
   }
+}
 
+void Renderer::Skeleton::update(SDL_GPUCopyPass &pass)
+{
+  updateMatrices();
   storageBuff.setData((char*)boneMats.data(), boneMats.size() * sizeof(glm::mat4));
   storageBuff.upload(pass);
 }

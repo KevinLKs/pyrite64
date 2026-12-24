@@ -174,3 +174,20 @@ void Renderer::Scene::draw()
     }
   }
 }
+
+bool Renderer::Scene::drawOffscreen(const CbCopyPass &copyPassCb, const CbRenderPass &renderPassCb)
+{
+  SDL_GPUCommandBuffer* cmdBuff = SDL_AcquireGPUCommandBuffer(ctx.gpu);
+  if(!cmdBuff)return false;
+
+  auto copyPass = SDL_BeginGPUCopyPass(cmdBuff);
+  copyPassCb(cmdBuff, copyPass);
+  for (const auto &passCb : copyPassesOneTime) {
+    passCb(cmdBuff, copyPass);
+  }
+  copyPassesOneTime.clear();
+  SDL_EndGPUCopyPass(copyPass);
+
+  renderPassCb(cmdBuff, *this);
+  return SDL_SubmitGPUCommandBuffer(cmdBuff);
+}

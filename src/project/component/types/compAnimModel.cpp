@@ -259,6 +259,31 @@ namespace Project::Component::AnimModel
     }
     return aabb;
   }
+
+  Utils::AABB getPosedAABB(Object &obj, Entry &entry) {
+    Data &data = *static_cast<Data*>(entry.data.get());
+    Utils::AABB aabb{};
+    auto asset = ctx.project->getAssets().getEntryByUUID(data.model.value);
+    if (!asset) return aabb;
+
+    // not drawn yet: use the default pose
+    auto skeleton = data.skeleton;
+    if(!skeleton)skeleton = std::make_shared<Renderer::Skeleton>(ctx.gpu, asset->model, asset->model.autoBaseScale);
+    skeleton->updateMatrices();
+
+    float vertexScale = 1.0f / asset->model.autoBaseScale;
+    for (const auto &model : asset->model.t3dm.models) {
+      for (const auto &triangle : model.triangles) {
+        for (const auto &vert : triangle.vert) {
+          glm::vec3 pos{vert.pos[0], vert.pos[1], vert.pos[2]};
+          if(auto mat = skeleton->getBoneMatrix(vert.boneIndex))pos = glm::vec3(*mat * glm::vec4(pos, 1.0f));
+          aabb.addPoint(pos * vertexScale);
+        }
+      }
+    }
+    return aabb;
+  }
+
   uint64_t getModelUUID(const Entry &entry) {
     return static_cast<const Data*>(entry.data.get())->model.value;
   }

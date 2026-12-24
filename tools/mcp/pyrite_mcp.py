@@ -12,6 +12,7 @@ Env:   PYRITE_MCP_PORT  bridge port, default 6464 (must match the editor)
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -21,10 +22,10 @@ import time
 from typing import Any
 
 try:  # mcp >= 2
-    from mcp.server.mcpserver import MCPServer as _Server
+    from mcp.server.mcpserver import Image, MCPServer as _Server
     from mcp.server.mcpserver.exceptions import ToolError
 except ImportError:  # mcp 1.x
-    from mcp.server.fastmcp import FastMCP as _Server
+    from mcp.server.fastmcp import FastMCP as _Server, Image
     from mcp.server.fastmcp.exceptions import ToolError
 
 HOST = "127.0.0.1"
@@ -252,6 +253,105 @@ def pyrite_load_scene(scene_id: int) -> Any:
     """Opens a scene by id (see pyrite_status for the list). Unsaved changes in the current scene
     may be lost, so call pyrite_save first if needed."""
     return js(f"scene.load({int(scene_id)}); scene.current()")
+
+
+# ---------------------------------------------------------------- screenshots
+
+def _object_uuid(key: int | str) -> int:
+    """Object UUID from a UUID or name (exact match first, then a unique partial match)."""
+    if isinstance(key, int):
+        return key
+    if key.isdigit():
+        return int(key)
+    hits = js(f"scene.find({q(key)}).map(o => ({{uuid: o.uuid, name: o.name}}))") or []
+    exact = [h for h in hits if h["name"].lower() == key.lower()]
+    hits = exact or hits
+    if not hits:
+        raise BridgeError(f"No object named '{key}' in the open scene")
+    if len(hits) > 1:
+        listing = ", ".join(f"{h['name']} ({h['uuid']})" for h in hits[:10])
+        raise BridgeError(f"'{key}' matches {len(hits)} objects, pass a uuid: {listing}")
+    return hits[0]["uuid"]
+
+
+@mcp.tool(structured_output=False)
+def pyrite_screenshot(
+    view: str = "viewport",
+    objects: list[int | str] | None = None,
+    exclude: list[int | str] | None = None,
+    camera: int | str | None = None,
+    look_from: list[float] | None = None,
+    look_at: list[float] | None = None,
+    yaw: float = 35.0,
+    pitch: float = -25.0,
+    zoom: float = 1.0,
+    size_m: float | None = None,
+    fov: float | None = None,
+    width: int | None = None,
+    height: int | None = None,
+    fog: bool | None = None,
+    overlays: bool = False,
+    collision: bool = False,
+    wireframe: bool = False,
+    save_path: str | None = None,
+) -> Any:
+    """Renders the open scene offscreen and returns it as an image. Never touches the user's
+    viewport, mouse or window focus, and works while the editor is covered or minimized.
+    It is the editor's preview, not the running game (no scripts, HUD or VI filtering).
+
+    view:
+      "viewport"  what the user is looking at in the 3D viewport
+      "camera"    through a scene camera at its own resolution (camera = object name/uuid,
+                  default: the first camera in the scene)
+      "lookat"    from look_from towards look_at, both [x, y, z] in meters
+      "object"    frames objects (names/uuids, empty = whole scene) from yaw/pitch degrees:
+                  yaw 0 looks towards -Z, 90 towards -X, negative pitch looks down
+      "top"       orthographic top-down map with -Z up and +X right. Fits objects (empty = whole
+                  scene), or centers on look_at with size_m meters of visible height
+    exclude: objects (names/uuids) to leave out, e.g. a roof. By default whole-scene "object" and
+    "top" views leave out objects with "sky" in their name (listed as autoExcluded), since a sky
+    dome hides everything below it. Pass [] to keep them.
+    zoom > 1 moves closer ("object", "top"). fov is vertical, in degrees.
+    width/height: 16-4096 pixels, giving only one keeps the aspect ratio.
+    fog: default follows the user's viewport toggle, and is off for "object" and "top".
+    overlays adds the grid, icons and selection boxes, collision adds collision meshes and colliders.
+    save_path also writes the PNG to that absolute file path."""
+    req: dict[str, Any] = {
+        "op": "capture", "view": view, "yaw": yaw, "pitch": pitch, "zoom": zoom,
+        "overlays": overlays, "collision": collision, "wireframe": wireframe,
+    }
+    if objects:
+        req["objects"] = [_object_uuid(o) for o in objects]
+    auto_excluded = []
+    if exclude is not None:
+        req["exclude"] = [_object_uuid(o) for o in exclude]
+    elif view == "top" or (view == "object" and not objects):
+        auto_excluded = js("scene.find('sky').map(o => ({uuid: o.uuid, name: o.name}))") or []
+        req["exclude"] = [o["uuid"] for o in auto_excluded]
+    if camera is not None:
+        req["camera"] = _object_uuid(camera)
+    for key, val in (("from", look_from), ("at", look_at), ("size", size_m), ("fov", fov),
+                     ("width", width), ("height", height), ("fog", fog)):
+        if val is not None:
+            req[key] = val
+
+    res = bridge.request(req)
+    info = res.get("result")
+    if not res.get("ok"):
+        raise BridgeError(info or "capture failed")
+    if not isinstance(info, dict) or "png" not in info:
+        raise BridgeError("This editor build can't take screenshots yet, rebuild and restart it")
+
+    png = base64.b64decode(info.pop("png"))
+    if auto_excluded:
+        info["autoExcluded"] = [o["name"] for o in auto_excluded]
+    if save_path:
+        if not os.path.isabs(save_path):
+            raise BridgeError("save_path must be an absolute path")
+        with open(save_path, "wb") as f:
+            f.write(png)
+        info["savedTo"] = save_path
+    return [Image(data=png, format="png"), json.dumps(info)]
 
 
 # ---------------------------------------------------------------- scenes

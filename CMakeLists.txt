@@ -309,6 +309,8 @@ add_executable(pyrite64 src/main.cpp
         src/editor/script/impl/sceneApi.cpp
         src/editor/mcpBridge.h
         src/editor/mcpBridge.cpp
+        src/editor/sceneCapture.h
+        src/editor/sceneCapture.cpp
         src/editor/actionSearch.h
         src/editor/actionSearch.cpp
         src/project/graph/valueTypes.h

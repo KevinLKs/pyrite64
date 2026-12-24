@@ -18,6 +18,9 @@
 
 namespace Editor
 {
+  struct CaptureRequest;
+  struct CaptureResult;
+
   class Viewport3D
   {
     private:
@@ -125,5 +128,9 @@ namespace Editor
       bool alignFocusedObjectToCamera();
 
       void draw();
+
+      // Renders the scene once into this viewport's framebuffer and reads it back. For a detached
+      // viewport that is never shown. `source` provides the user's current view (may be null).
+      CaptureResult capture(const CaptureRequest &req, const Viewport3D *source);
   };
 }

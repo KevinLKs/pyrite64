@@ -55,12 +55,19 @@ namespace Renderer
 
       explicit Skeleton(SDL_GPUDevice* device);
 
+      void updateMatrices(); // bones -> matrices, CPU side only
       void update(SDL_GPUCopyPass& pass);
       void use(SDL_GPURenderPass *pass);
 
       Bone* getBone(uint32_t idx) {
         if (idx >= bones.size())return nullptr;
         return &bones[idx];
+      }
+
+      // Matrix of a bone as of the last update, null for unskinned vertices (index -1)
+      const glm::mat4* getBoneMatrix(int32_t idx) const {
+        if (idx < 0 || idx >= (int32_t)boneMats.size())return nullptr;
+        return &boneMats[idx];
       }
 
       float getImportScale() const { return importScale; }

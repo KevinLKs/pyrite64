@@ -324,6 +324,21 @@ Cherry-picked from upstream `main` (`7a10696`). No conflicts with fork changes.
 - **Looping changed:** every WAV is now loaded as loopable and `AudioManager` decides per playback (`play2D(asset, true)` loops). Don't call `wav64_play()` directly, because that sound would repeat forever.
 - **SDK:** needs a libdragon/RDK with `mixer_ch_set_loop`. The older libdragon in `vendored/` lacks it, but ROMs build with the installed SDK (`C:/msys64/pyrite64-sdk`), which has it.
 
+## 26. MCP bridge: offscreen screenshots (2026-12-24)
+
+New MCP tool `pyrite_screenshot`: an assistant can look at the open scene without taking over the screen. It never moves the user's viewport, mouse or window focus, and works while the editor is covered or minimized.
+
+| File | Change | Why |
+| --- | --- | --- |
+| `src/editor/sceneCapture.h`, `.cpp` (new) | `CaptureRequest` / `CaptureResult`: JSON parsing and PNG encoding. | Keeps the bridge small. |
+| `src/editor/mcpBridge.cpp` | New `{"op": "capture"}` request, answered with a base64 PNG. Rendering happens on the main thread, encoding on the client's thread. | Encoding a large PNG would otherwise stall the editor. |
+| `src/editor/pages/parts/viewport3D.*` | `Viewport3D::capture()` renders through the normal viewport code into a viewport that is never shown. `iterateObject()`, `updateComponents()` and `applySceneCamera()` were split out of existing code to share it. | The image matches what the 3D viewport shows. |
+| `src/renderer/scene.*` | `drawOffscreen()` runs one copy and render pass in its own command buffer. | `draw()` needs a swapchain image, which a minimized window doesn't have. |
+| `src/project/component/types/compAnimModel.cpp`, `src/renderer/skeleton.*` | `AnimModel::getPosedAABB()`, bounds with the bones applied. | `getAABB()` uses vertices relative to their bone, so framing an NPC showed only its legs. `getAABB()` itself is unchanged, collider sizing uses it. |
+| `src/renderer/camera.*` | The far plane is now a member (`farPlane`, still 200 m by default). | Framing something large needs a longer view distance. |
+
+Views: the user's viewport, a scene camera, a free look-at, framed objects, and an orthographic top-down map. Objects can be left out (`exclude`), and whole-scene views skip objects with "sky" in their name by default. It shows the editor's preview, not the running game.
+
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.

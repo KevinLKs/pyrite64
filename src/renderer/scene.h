@@ -69,6 +69,10 @@ namespace Renderer
       void update();
       void draw();
 
+      // Runs one copy + render pass in its own command buffer, independent of the window's
+      // swapchain (so also while minimized). Pending one-time uploads are flushed first.
+      bool drawOffscreen(const CbCopyPass &copyPass, const CbRenderPass &renderPass);
+
       void clearLights() { lights.clear(); }
       void addLight(const Light& light) { lights.push_back(light); }
       const std::vector<Light>& getLights() const { return lights; }

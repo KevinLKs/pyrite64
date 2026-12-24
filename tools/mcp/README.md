@@ -48,6 +48,7 @@ Only one editor can own the port. A second editor instance logs a warning and ru
 | Tool | What it does |
 |---|---|
 | `pyrite_status` | Open scene, scene list, selection, whether a build is running |
+| `pyrite_screenshot` | Renders the scene offscreen and returns the image: current viewport, a scene camera, a free look-at, framed objects or a top-down map |
 | `pyrite_scene_tree` | Object hierarchy with transforms and components |
 | `pyrite_find_objects` | Find objects by name |
 | `pyrite_get_object` | Full object JSON including component settings |
@@ -70,6 +71,7 @@ The JavaScript API available to `pyrite_run_js` and to editor scripts is listed 
 
 * Scripts run on the editor's main thread. A script with an endless loop freezes the editor.
 * Requests time out after 30 seconds if the editor is busy (for example a modal dialog is open).
+* `pyrite_screenshot` shows the editor's preview, not the running game: no scripts, HUD or console video filtering. It works while the editor is covered or minimized.
 * Settings patches (`setConfig`, `setComponent`) use JSON merge-patch: nested objects merge, arrays are replaced whole, `null` deletes a key.
 * Components on a prefab instance live in the prefab. Edit the prefab, or unpack the instance first.
 * Creating, loading, duplicating and deleting scenes clears the undo history, the same as doing it in the editor. Deleting a scene can't be undone.

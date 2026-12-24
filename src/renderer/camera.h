@@ -35,6 +35,7 @@ namespace Renderer
       bool isOrtho{false};
       float fov{70.0f};
       float orthoSize{DEFAULT_ORTHO_SIZE};
+      float farPlane{200.0f};
 
       Camera();
 

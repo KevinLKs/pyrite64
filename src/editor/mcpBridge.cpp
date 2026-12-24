@@ -3,6 +3,7 @@
 */
 #include "mcpBridge.h"
 #include "script/scriptHost.h"
+#include "sceneCapture.h"
 #include "../utils/logger.h"
 #include "json.hpp"
 
@@ -43,10 +44,18 @@ namespace
   constexpr auto EVAL_TIMEOUT = std::chrono::seconds(30);
   constexpr size_t MAX_LINE = 8 * 1024 * 1024;
 
+  struct JobResult
+  {
+    std::string text{};
+    bool success{false};
+    std::shared_ptr<Editor::CaptureResult> image{};
+  };
+
   struct Job
   {
     std::string code{};
-    std::promise<Editor::ScriptHost::EvalResult> result{};
+    std::shared_ptr<Editor::CaptureRequest> capture{}; // set = render an image, code is unused
+    std::promise<JobResult> result{};
   };
 
   std::mutex jobMutex{};
@@ -103,7 +112,17 @@ namespace
     }
 
     auto job = std::make_shared<Job>();
-    job->code = req.value("code", "");
+    if(req.value("op", "") == "capture") {
+      try {
+        job->capture = std::make_shared<Editor::CaptureRequest>(Editor::CaptureRequest::fromJSON(req));
+      } catch(const std::exception &e) {
+        res["ok"] = false;
+        res["result"] = std::string{"invalid capture request: "} + e.what();
+        return res.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
+      }
+    } else {
+      job->code = req.value("code", "");
+    }
     auto future = job->result.get_future();
     {
       // checked under the lock, so a job can't slip in after stop() failed the queue
@@ -121,9 +140,17 @@ namespace
       res["ok"] = false;
       res["result"] = "timed out waiting for the editor (is it minimized, frozen or showing a modal?)";
     } else {
-      auto evalRes = future.get();
-      res["ok"] = evalRes.success;
-      res["result"] = evalRes.text;
+      auto jobRes = future.get();
+      res["ok"] = jobRes.success;
+      res["result"] = jobRes.text;
+      if(jobRes.image) {
+        try {
+          res["result"] = jobRes.image->toJSON(); // PNG encoding stays off the main thread
+        } catch(const std::exception &e) {
+          res["ok"] = false;
+          res["result"] = e.what();
+        }
+      }
     }
     return res.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
   }
@@ -288,7 +315,21 @@ namespace Editor::McpBridge
         job->result.set_value({"No project is open in the editor", false});
         continue;
       }
-      job->result.set_value(ScriptHost::eval(job->code, "<mcp>"));
+      if(job->capture) {
+        JobResult res{};
+        try {
+          auto image = std::make_shared<CaptureResult>(captureScene(*job->capture));
+          res.success = image->error.empty();
+          if(res.success)res.image = image;
+          else res.text = image->error;
+        } catch(const std::exception &e) {
+          res.text = std::string{"capture failed: "} + e.what();
+        }
+        job->result.set_value(std::move(res));
+        continue;
+      }
+      auto evalRes = ScriptHost::eval(job->code, "<mcp>");
+      job->result.set_value({evalRes.text, evalRes.success});
     }
   }
 

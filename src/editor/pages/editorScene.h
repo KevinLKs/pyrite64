@@ -15,6 +15,7 @@
 #include "parts/sceneGraph.h"
 #include "parts/sceneInspector.h"
 #include "parts/viewport3D.h"
+#include "../sceneCapture.h"
 
 namespace Editor
 {
@@ -29,6 +30,8 @@ namespace Editor
       std::vector<std::shared_ptr<Viewport3D>> viewportsPendingClose{};
       uint32_t nextViewportWinId{0};
       std::shared_ptr<Viewport3D> hoveredViewport{};
+      std::shared_ptr<Viewport3D> lastViewport{}; // last one hovered, "current" view for captures
+      std::unique_ptr<Viewport3D> captureViewport{}; // never shown, created on first capture
       bool wantNewViewport{false};
       bool wantResetLayout{false};
 
@@ -81,5 +84,8 @@ namespace Editor
 
       void draw();
       void save();
+
+      // Offscreen render of the open scene, see captureScene()
+      CaptureResult capture(const CaptureRequest &req);
   };
 }

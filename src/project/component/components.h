@@ -173,6 +173,12 @@ namespace Project::Component
   namespace AnimModel
   {
     /**
+     * Bounds of the model in its current pose. Unlike getAABB(), which returns the raw
+     * vertices (relative to their bone), this is where the model is actually drawn.
+     */
+    Utils::AABB getPosedAABB(Object &obj, Entry &entry);
+
+    /**
      * Assigns a 3D model asset to an animated Model component.
      * @param entry Animated Model component entry to update.
      * @param modelUUID UUID of the 3D model asset.

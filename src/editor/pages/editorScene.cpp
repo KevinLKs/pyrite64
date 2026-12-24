@@ -150,6 +150,22 @@ void Editor::Scene::openModelEditor(uint64_t assetUUID)
   }
 }
 
+Editor::CaptureResult Editor::Scene::capture(const CaptureRequest &req)
+{
+  if(!captureViewport) {
+    captureViewport = std::make_unique<Viewport3D>(0);
+    captureViewport->detach(); // only rendered on request, not every frame
+  }
+
+  // The last hovered viewport may have been closed since
+  auto it = std::find(viewports.begin(), viewports.end(), lastViewport);
+  if(it == viewports.end()) {
+    lastViewport = nullptr;
+    it = viewports.begin();
+  }
+  return captureViewport->capture(req, it != viewports.end() ? it->get() : nullptr);
+}
+
 void Editor::Scene::draw()
 {
   // Safe point to destroy viewports closed last frame: their render has completed.
@@ -249,7 +265,7 @@ void Editor::Scene::draw()
         ImGui::EndPopup();
       }
       vp->draw();
-      if(vp->isViewHovered()) hoveredViewport = vp;
+      if(vp->isViewHovered()) hoveredViewport = lastViewport = vp;
     }
     ImGui::End();
     if(!open) viewportsToClose.push_back(i);

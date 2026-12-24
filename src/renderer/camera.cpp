@@ -47,7 +47,7 @@ void Renderer::Camera::apply(UniformGlobal &uniGlobal)
 {
   float aspect = screenSize.x / screenSize.y;
   float near = 0.1f;
-  float far = 200.0f;
+  float far = farPlane;
   float fovRad = glm::radians(fov);
 
   if(isOrtho)

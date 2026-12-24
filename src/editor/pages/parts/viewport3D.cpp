@@ -23,6 +23,7 @@
 #include "../../transformUtils.h"
 #include "../../undoRedo.h"
 #include "../../selectionUtils.h"
+#include "../../sceneCapture.h"
 
 #include "../../../utils/logger.h"
 #include <cstdint>
@@ -235,46 +236,114 @@ namespace
     }
   }
 
+  // Scene objects to skip (with everything below them), only set during a capture
+  const std::vector<uint32_t>* iterExclude{nullptr};
+
   void iterateObjects(Project::Object& parent, const IterCallback& callback,
-                      const IterPreCallback* pre = nullptr)
+                      const IterPreCallback* pre = nullptr);
+
+  // One object with everything below it (prefab definition tree and scene children)
+  void iterateObject(const std::shared_ptr<Project::Object>& child, const IterCallback& callback,
+                     const IterPreCallback* pre = nullptr)
   {
-    for(auto& child : parent.children)
-    {
-      if(!child->enabled)continue;
+    if(!child->enabled)return;
+    if(iterExclude && std::find(iterExclude->begin(), iterExclude->end(), child->uuid) != iterExclude->end())return;
 
-      auto srcObj = child.get();
-      bool isInstance = false;
-      if(child->isPrefabInstance()) {
-        auto prefab = ctx.project->getAssets().getPrefabByUUID(child->uuidPrefab.value);
-        if(prefab) { srcObj = &prefab->obj; isInstance = true; }
-      }
-
-      if(pre)(*pre)(*child, *srcObj, nullptr);
-      for(auto &comp : srcObj->components) {
-        PropScope::Dispatch enabledScope(child->propOverrides, comp.uuid);
-        if (!comp.enabled.resolve(*child)) continue;
-        callback(*child, &comp);
-      }
-      callback(*child, nullptr);
-
-      // Expand the prefab definition tree (composed onto the instance's world transform).
-      if(isInstance) {
-        EditorWorldTrans instWorld{
-          child->pos.resolve(child->propOverrides),
-          child->rot.resolve(child->propOverrides),
-          child->scale.resolve(child->propOverrides)
-        };
-        // Push the scene instance's overrides as the most-derived cascade layer, matching
-        // the build, so scene-level overrides on nested props (e.g. flame color) preview.
-        PropScope::PrefabLayer sceneLayer(child->propOverrides);
-        for(auto &defChild : srcObj->children) {
-          PropScope::Path nodePath(defChild->uuid);
-          renderNestedPrefab(*defChild, instWorld, callback, 0, child->uuid, {}, pre);
-        }
-      }
-
-      iterateObjects(*child, callback, pre);
+    auto srcObj = child.get();
+    bool isInstance = false;
+    if(child->isPrefabInstance()) {
+      auto prefab = ctx.project->getAssets().getPrefabByUUID(child->uuidPrefab.value);
+      if(prefab) { srcObj = &prefab->obj; isInstance = true; }
     }
+
+    if(pre)(*pre)(*child, *srcObj, nullptr);
+    for(auto &comp : srcObj->components) {
+      PropScope::Dispatch enabledScope(child->propOverrides, comp.uuid);
+      if (!comp.enabled.resolve(*child)) continue;
+      callback(*child, &comp);
+    }
+    callback(*child, nullptr);
+
+    // Expand the prefab definition tree (composed onto the instance's world transform).
+    if(isInstance) {
+      EditorWorldTrans instWorld{
+        child->pos.resolve(child->propOverrides),
+        child->rot.resolve(child->propOverrides),
+        child->scale.resolve(child->propOverrides)
+      };
+      // Push the scene instance's overrides as the most-derived cascade layer, matching
+      // the build, so scene-level overrides on nested props (e.g. flame color) preview.
+      PropScope::PrefabLayer sceneLayer(child->propOverrides);
+      for(auto &defChild : srcObj->children) {
+        PropScope::Path nodePath(defChild->uuid);
+        renderNestedPrefab(*defChild, instWorld, callback, 0, child->uuid, {}, pre);
+      }
+    }
+
+    iterateObjects(*child, callback, pre);
+  }
+
+  void iterateObjects(Project::Object& parent, const IterCallback& callback,
+                      const IterPreCallback* pre)
+  {
+    for(auto& child : parent.children)iterateObject(child, callback, pre);
+  }
+
+  // Per-frame component updates (e.g. collects the scene's lights)
+  void updateComponents(Project::Object& rootObj)
+  {
+    iterateObjects(rootObj, [&](Project::Object &obj, Project::Component::Entry *comp) {
+      if(!comp)return;
+      auto &def = Project::Component::TABLE[comp->id];
+      if(def.funcUpdate) {
+        PropScope::Dispatch dispatchScope(obj.propOverrides, comp->uuid);
+        def.funcUpdate(obj, *comp);
+      }
+    });
+  }
+
+  // Mirrors a scene camera's transform and projection onto an editor camera.
+  // Returns false if the object has no (enabled) camera component.
+  bool applySceneCamera(Project::Object &camObj, Renderer::Camera &camera, Project::Component::Camera::View &camView)
+  {
+    auto srcObj = Editor::SelectionUtils::prefabDefOf(&camObj);
+    for (auto &comp : srcObj->components) {
+      PropScope::Dispatch enabledScope(camObj.propOverrides, comp.uuid);
+      if (comp.enabled.resolve(camObj) && comp.id == 3) {
+        camView = Project::Component::Camera::getView(camObj, comp);
+        camera.pos = camObj.pos.resolve(camObj.propOverrides) + camView.worldOffset;
+        camera.rot = glm::normalize(camObj.rot.resolve(camObj.propOverrides));
+        camera.fov = camView.fov;
+        camera.isOrtho = camView.isOrtho;
+        camera.orthoSize = camView.orthoSize;
+        camera.velocity = {0,0,0};
+        camera.zoomSpeed = 0.0f;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Adds the world bounds of everything visible that the callback walks over
+  IterCallback collectBounds(Utils::AABB &bounds)
+  {
+    return [&bounds](Project::Object &obj, Project::Component::Entry *comp) {
+      if(!comp)return;
+      auto &def = Project::Component::TABLE[comp->id];
+      if(!def.funcGetAABB || comp->id == 4)return; // skip collision meshes
+      PropScope::Dispatch dispatchScope(obj.propOverrides, comp->uuid);
+      auto aabb = def.funcGetAABB == Project::Component::AnimModel::getAABB
+        ? Project::Component::AnimModel::getPosedAABB(obj, *comp)
+        : def.funcGetAABB(obj, *comp);
+      if(!(aabb.min.x <= aabb.max.x))return; // empty
+      aabb.transform(
+        obj.pos.resolve(obj.propOverrides),
+        obj.rot.resolve(obj.propOverrides),
+        obj.scale.resolve(obj.propOverrides)
+      );
+      bounds.addPoint(aabb.min);
+      bounds.addPoint(aabb.max);
+    };
   }
 
   // Builds the cascade scope for a known node path under a prefab instance. The instance's
@@ -708,6 +777,202 @@ void Editor::Viewport3D::onPostRender(Renderer::Scene &renderScene) {
   }
 }
 
+Editor::CaptureResult Editor::Viewport3D::capture(const CaptureRequest &req, const Viewport3D *source)
+{
+  using View = CaptureRequest::View;
+
+  auto scene = ctx.project->getScenes().getLoadedScene();
+  if(!scene)return {.error = "No scene is open in the editor"};
+  auto &rootObj = scene->getRootObject();
+
+  // Shared state touched below. Animation previews must not advance either.
+  struct Restore {
+    std::vector<Renderer::Light> lights{ctx.scene->getLights()};
+    float deltaTime{ImGui::GetIO().DeltaTime};
+    ~Restore() {
+      iterExclude = nullptr;
+      ImGui::GetIO().DeltaTime = deltaTime;
+      ctx.scene->clearLights();
+      for(auto &l : lights)ctx.scene->addLight(l);
+    }
+  } restore{};
+
+  camera = Renderer::Camera{};
+  boundCameraUUID = 0;
+
+  float aspect = 4.0f / 3.0f;
+  uint32_t defWidth = 960;
+
+  // Bounds of the requested objects, or of the whole scene
+  auto getBounds = [&](Utils::AABB &bounds) -> std::string {
+    auto cb = collectBounds(bounds);
+    iterExclude = &req.exclude;
+    if(req.objects.empty())iterateObjects(rootObj, cb);
+    for(auto uuid : req.objects) {
+      auto obj = scene->getObjectByUUID(uuid);
+      if(!obj)return "Object not found: " + std::to_string(uuid);
+      Utils::AABB objBounds{};
+      iterateObject(obj, collectBounds(objBounds));
+      if(objBounds.min.x > objBounds.max.x) { // nothing visible, frame its position
+        auto pos = obj->pos.resolve(obj->propOverrides);
+        objBounds.addPoint(pos - glm::vec3{1.0f});
+        objBounds.addPoint(pos + glm::vec3{1.0f});
+      }
+      bounds.addPoint(objBounds.min);
+      bounds.addPoint(objBounds.max);
+    }
+    iterExclude = nullptr;
+    return bounds.min.x > bounds.max.x ? "The scene has no visible models to frame" : "";
+  };
+
+  auto lookAlong = [&](const glm::vec3 &dir) {
+    // straight up/down: keep -Z (north) at the top of the image
+    glm::vec3 up = std::abs(dir.y) > 0.999f ? glm::vec3{0,0,-1} : glm::vec3{0,1,0};
+    camera.rot = glm::normalize(glm::quatLookAt(dir, up));
+  };
+
+  Project::Component::Camera::View camView{};
+  Utils::AABB bounds{};
+
+  if(req.view == View::Viewport)
+  {
+    if(!source)return {.error = "No 3D viewport is open in the editor"};
+    camera = source->camera;
+    // the source only follows its scene camera while it is being drawn, so resolve it again
+    if(source->boundCameraUUID) {
+      auto camObj = scene->getObjectByUUID(source->boundCameraUUID);
+      if(camObj && applySceneCamera(*camObj, camera, camView))boundCameraUUID = source->boundCameraUUID;
+    }
+    if(camera.screenSize.x > 16.0f && camera.screenSize.y > 16.0f) {
+      aspect = camera.screenSize.x / camera.screenSize.y;
+    }
+  }
+  else if(req.view == View::Camera)
+  {
+    uint32_t uuid = req.cameraUUID;
+    if(uuid == 0) {
+      std::vector<CamRef> cams{};
+      collectCameras(rootObj, cams);
+      if(cams.empty())return {.error = "The scene has no camera"};
+      uuid = (uint32_t)cams[0].uuid;
+    }
+    auto camObj = scene->getObjectByUUID(uuid);
+    if(!camObj)return {.error = "Object not found: " + std::to_string(uuid)};
+    if(!applySceneCamera(*camObj, camera, camView))return {.error = "Object has no enabled Camera component"};
+    boundCameraUUID = uuid;
+    if(camView.resX > 0 && camView.resY > 0) {
+      aspect = (float)camView.resX / (float)camView.resY;
+      defWidth = camView.resX;
+    }
+  }
+  else if(req.view == View::LookAt)
+  {
+    glm::vec3 diff = *req.at - req.from;
+    if(!(glm::length(diff) > 0.0001f))return {.error = "'from' and 'at' must be different points"};
+    camera.pos = req.from;
+    lookAlong(glm::normalize(diff));
+  }
+
+  // Resolve the image size, a single given side keeps the aspect ratio
+  uint32_t width = req.width, height = req.height;
+  if(!width && !height)width = defWidth;
+  if(!width)width = (uint32_t)std::lround(height * aspect);
+  if(!height)height = (uint32_t)std::lround(width / aspect);
+  width = std::clamp(width, 16u, 4096u);
+  height = std::clamp(height, 16u, 4096u);
+  aspect = (float)width / (float)height;
+
+  if(req.fov > 0.0f)camera.fov = req.fov;
+
+  if(req.view == View::Object)
+  {
+    if(auto err = getBounds(bounds); !err.empty())return {.error = err};
+    float radius = std::max(glm::length(bounds.getHalfExtend()), 0.05f);
+    glm::quat rot = glm::angleAxis(glm::radians(req.yaw), glm::vec3{0,1,0})
+      * glm::angleAxis(glm::radians(req.pitch), glm::vec3{1,0,0});
+
+    // fit the bounding sphere into the narrower side
+    float halfFov = glm::radians(camera.fov) * 0.5f;
+    if(aspect < 1.0f)halfFov = std::atan(std::tan(halfFov) * aspect);
+    float dist = radius / std::sin(halfFov) / req.zoom;
+
+    camera.rot = glm::normalize(rot);
+    camera.pos = bounds.getCenter() - rot * glm::vec3{0,0,-1} * dist;
+    camera.farPlane = std::max(camera.farPlane, dist + radius * 2.0f);
+  }
+  else if(req.view == View::Top)
+  {
+    auto err = getBounds(bounds);
+    if(!err.empty() && !(req.at && req.sizeM > 0.0f && req.objects.empty()))return {.error = err};
+    if(!err.empty()) { // nothing to fit, but the area is fully specified
+      bounds.reset();
+      bounds.addPoint(*req.at);
+    }
+    glm::vec3 half = bounds.getHalfExtend();
+    glm::vec3 center = req.at.value_or(bounds.getCenter());
+
+    camera.isOrtho = true;
+    camera.orthoSize = req.sizeM > 0.0f
+      ? req.sizeM * 0.5f
+      : std::max({half.z, half.x / aspect, 0.05f}) * 1.05f;
+    camera.orthoSize /= req.zoom;
+    camera.pos = {center.x, bounds.max.y + 1.0f, center.z};
+    camera.farPlane = std::max(camera.farPlane, half.y * 2.0f + 2.0f);
+    lookAlong({0,-1,0});
+  }
+
+  auto isFinite = [](const glm::vec3 &v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+  if(!isFinite(camera.pos) || !isFinite(camera.rot * glm::vec3{0,0,-1})) {
+    return {.error = "The view results in an invalid camera position"};
+  }
+
+  camera.screenSize = {(float)width, (float)height};
+  fb.resize(width, height);
+  fb.setClearColor(scene->conf.clearColor.value);
+
+  previewTransforms = source ? source->previewTransforms : true;
+  bool isFramed = req.view == View::Object || req.view == View::Top;
+  previewFog = req.fog.value_or(!isFramed && (!source || source->previewFog));
+  showWireframe = req.wireframe;
+  showCollMesh = req.collision;
+  showCollObj = req.collision || req.overlays;
+  showGrid = req.overlays;
+  iconsVisible = req.overlays;
+  cleanPreview = !req.overlays && !req.collision;
+
+  ImGui::GetIO().DeltaTime = 0.0f;
+  ctx.scene->clearLights();
+  updateComponents(rootObj); // before the exclusion: an excluded parent keeps its lights
+  iterExclude = &req.exclude;
+
+  // Drawing is what requests uploads of new meshes, bones and lines, and those are only visible
+  // one pass later: 1. request meshes, 2. upload them + request what depends on them, 3. final.
+  constexpr int PASS_COUNT = 3;
+  for(int i = 0; i < PASS_COUNT; ++i) {
+    bool ok = ctx.scene->drawOffscreen(
+      [this](SDL_GPUCommandBuffer* cmdBuff, SDL_GPUCopyPass *copyPass) {
+        dummySkeleton.update(*copyPass);
+        onCopyPass(cmdBuff, copyPass);
+      },
+      [this](SDL_GPUCommandBuffer* cmdBuff, Renderer::Scene& renderScene) {
+        onRenderPass(cmdBuff, renderScene);
+      }
+    );
+    if(!ok)return {.error = std::string{"GPU submission failed: "} + SDL_GetError()};
+  }
+
+  CaptureResult res{};
+  res.width = width;
+  res.height = height;
+  res.rgba = fb.readColorImage();
+  for(size_t i = 3; i < res.rgba.size(); i += 4)res.rgba[i] = 0xFF; // blending leaves holes in alpha
+  res.camPos = camera.pos;
+  res.camDir = glm::normalize(camera.rot * glm::vec3{0,0,-1});
+  res.ortho = camera.isOrtho;
+  res.orthoHeight = camera.orthoSize * 2.0f;
+  return res;
+}
+
 void Editor::Viewport3D::setCameraDrag(bool active)
 {
   if (active == cameraDragActive) return;
@@ -741,14 +1006,7 @@ void Editor::Viewport3D::draw()
   ctx.scene->clearLights();
   auto &rootObj = scene->getRootObject();
 
-  iterateObjects(rootObj, [&](Project::Object &obj, Project::Component::Entry *comp) {
-    if(!comp)return;
-    auto &def = Project::Component::TABLE[comp->id];
-    if(def.funcUpdate) {
-      PropScope::Dispatch dispatchScope(obj.propOverrides, comp->uuid);
-      def.funcUpdate(obj, *comp);
-    }
-  });
+  updateComponents(rootObj);
 
   fb.setClearColor(scene->conf.clearColor.value);
 
@@ -804,22 +1062,7 @@ void Editor::Viewport3D::draw()
   Project::Component::Camera::View camView{};
   if (boundCameraUUID) {
     if (auto camObj = scene->getObjectByUUID(boundCameraUUID)) {
-      auto srcObj = Editor::SelectionUtils::prefabDefOf(camObj.get());
-      for (auto &comp : srcObj->components) {
-        PropScope::Dispatch enabledScope(camObj->propOverrides, comp.uuid);
-        if (comp.enabled.resolve(*camObj) && comp.id == 3) {
-          camView = Project::Component::Camera::getView(*camObj, comp);
-          camera.pos = camObj->pos.resolve(camObj->propOverrides) + camView.worldOffset;
-          camera.rot = glm::normalize(camObj->rot.resolve(camObj->propOverrides));
-          camera.fov = camView.fov;
-          camera.isOrtho = camView.isOrtho;
-          camera.orthoSize = camView.orthoSize;
-          camera.velocity = {0,0,0};
-          camera.zoomSpeed = 0.0f;
-          camLocked = true;
-          break;
-        }
-      }
+      camLocked = applySceneCamera(*camObj, camera, camView);
       if (!camLocked) boundCameraUUID = 0; // object lost its camera component
     } else {
       boundCameraUUID = 0; // bound object no longer exists
