@@ -339,6 +339,15 @@ New MCP tool `pyrite_screenshot`: an assistant can look at the open scene withou
 
 Views: the user's viewport, a scene camera, a free look-at, framed objects, and an orthographic top-down map. Objects can be left out (`exclude`), and whole-scene views skip objects with "sky" in their name by default. It shows the editor's preview, not the running game.
 
+## 27. One launcher card per project (2026-12-25)
+
+A project opened as `E:/a/project.p64proj` and as `E:\a\project.p64proj` showed up twice in the launcher, because recent projects were compared as plain text.
+
+| File | Change | Why |
+| --- | --- | --- |
+| `src/editor/preferences.cpp` | Paths in the recent list are stored in one spelling and compared that way (on Windows also ignoring upper/lower case). Doubles in a saved list are dropped on load; the most recent one stays. | One card per project, and existing doubles go away by themselves. |
+| `src/editor/preferences.cpp` | `removeRecentProject()` compares against a copy of the path. | The launcher passes a path that lives inside the list being changed. |
+
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.
