@@ -8,6 +8,16 @@ zipfile="gcc-toolchain-mips64-win64.zip"
 sdkpath="/pyrite64-sdk"
 workpath="/pyrite64-tmp"
 
+# Fork: fixed versions, matching the submodules in vendored/. Update them together.
+rdkCommit="39d0d6096130836a65710da6730290701d060272"
+tiny3dCommit="2f509c470d7c031cd0f433fbe76806372432acf8"
+tiny3dPatch="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/patches/tiny3d.patch"
+
+if [ ! -f "$tiny3dPatch" ]; then
+    echo "ERROR: tiny3d patch not found: $tiny3dPatch"
+    exit 1
+fi
+
 mkdir -p "$workpath"
 cd "$workpath"
 
@@ -70,8 +80,8 @@ fi
 
 cd libdragon
 
-git checkout preview
-git pull
+git fetch https://github.com/n64brew/realitydevkit.git "$rdkCommit"
+git checkout --detach "$rdkCommit"
 make clean && make -C tools clean
 
 # Build RDK
@@ -98,7 +108,13 @@ fi
 
 cd tiny3d
 
-git pull
+# Take the fork's patch off (if it is there) to switch versions, then put it back on
+if git apply -R --check "$tiny3dPatch" 2>/dev/null; then
+    git apply -R "$tiny3dPatch"
+fi
+git fetch origin "$tiny3dCommit"
+git checkout --detach "$tiny3dCommit"
+git apply "$tiny3dPatch"
 make clean
 
 # Build Tiny3D

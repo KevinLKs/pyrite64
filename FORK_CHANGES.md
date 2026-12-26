@@ -1,6 +1,6 @@
 # Pyrite64 Fork: Change Notes
 
-Last updated 2026-11-03.
+Last updated 2026-12-25.
 
 ## Overview
 
@@ -290,7 +290,7 @@ Editor-only: no N64 engine or file format changes.
 
 ## 22. The tiny3d edit is kept as a patch (2026-12-17)
 
-`vendored/tiny3d` is a submodule that points at the original repo, so the texture lookup edit in `materialParser.cpp` (the `findTexture()` change described above) can't be committed here directly. It is saved as `patches/tiny3d.patch`, made against tiny3d `6f5ac0ba`. After a fresh clone, and before building, run from the repo root:
+`vendored/tiny3d` is a submodule that points at the original repo, so the texture lookup edit in `materialParser.cpp` (the `findTexture()` change described above) can't be committed here directly. It is saved as `patches/tiny3d.patch`, made against tiny3d `2f509c4`. After a fresh clone, and before building, run from the repo root:
 
 ```
 git submodule update --init --recursive
@@ -308,7 +308,7 @@ Editor-only: no N64 engine or file format changes. The bug is in upstream too (c
 
 ## 24. Three upstream fixes (2026-12-22)
 
-Cherry-picked from upstream `main`; the rest of upstream after `ad289c3` is not merged yet, except 3D audio (section 25).
+Cherry-picked from upstream `main`; before the full upstream merge (section 28).
 
 - **Late frames** (`81daceb`, `n64/engine/src/vi/swapChain.cpp`): a frame that misses its deadline is shown on the next screen refresh instead of a full frame interval later.
 - **Particle buffers** (`93edbd8`, `ptxSystem.h`, `ptxSystem.cpp`): 16-bit particle systems now get a buffer of the right size, and removing a particle clears the right entry.
@@ -322,7 +322,7 @@ Cherry-picked from upstream `main` (`7a10696`). No conflicts with fork changes.
 - **Audio Listener** component (ID 15): where sounds are heard from. For a third-person camera, set Position to the player and Rotation to Active Camera.
 - **From code:** `AudioManager::play3D()` and `Handle::setPosition()`.
 - **Looping changed:** every WAV is now loaded as loopable and `AudioManager` decides per playback (`play2D(asset, true)` loops). Don't call `wav64_play()` directly, because that sound would repeat forever.
-- **SDK:** needs a libdragon/RDK with `mixer_ch_set_loop`. The older libdragon in `vendored/` lacks it, but ROMs build with the installed SDK (`C:/msys64/pyrite64-sdk`), which has it.
+- **SDK:** needs a libdragon/RDK with `mixer_ch_set_loop`. The RDK version pinned in section 28 has it.
 
 ## 26. MCP bridge: offscreen screenshots (2026-12-24)
 
@@ -347,6 +347,41 @@ A project opened as `E:/a/project.p64proj` and as `E:\a\project.p64proj` showed 
 | --- | --- | --- |
 | `src/editor/preferences.cpp` | Paths in the recent list are stored in one spelling and compared that way (on Windows also ignoring upper/lower case). Doubles in a saved list are dropped on load; the most recent one stays. | One card per project, and existing doubles go away by themselves. |
 | `src/editor/preferences.cpp` | `removeRecentProject()` compares against a copy of the path. | The launcher passes a path that lives inside the list being changed. |
+
+## 28. Upstream merge: RDK, tiny3d and draw layers (2026-12-25)
+
+Merged upstream `main` up to `26448bc`. libdragon is archived and upstream moved to its successor, RDK (realitydevkit).
+
+| Part | Version |
+| --- | --- |
+| RDK (`vendored/libdragon`, installed SDK) | `39d0d6096130836a65710da6730290701d060272` |
+| tiny3d (`vendored/tiny3d`, installed SDK) | `2f509c470d7c031cd0f433fbe76806372432acf8` plus `patches/tiny3d.patch` |
+| Compiler | GCC 16.2.0, from the RDK toolchain release |
+
+New from upstream: the viewport draws layer by layer like the console, fixed-Z materials are previewed, an interlacing setting per scene (`viInterlaced`, off by default), 2D drawing is clipped to the current camera, node graphs can be reset, editor scripts can read components (`obj.components`, `obj.getComponent()`), and Noto fonts.
+
+How the overlaps with fork changes were settled:
+
+- **Placeholder slots** (section 21): upstream fixed the same bug. The fork's version stays because it also repairs slots that were saved wrong. The same goes for the fallback to the next free slot in `materialInstance.cpp`.
+- **Depth flags** (section 19): both fixes write the same bits; upstream's line is used.
+- **Decals** (section 18): unchanged. The depth offset is separate from upstream's fixed-Z change.
+- **Viewport stats, wireframe and screenshots** (sections 20 and 26): now wrap upstream's per-layer drawing.
+- **3D audio and the three fixes** (sections 24 and 25): already here, not duplicated.
+
+Fork-only change: `data/scripts/mingw_create_env.sh` (the editor's toolchain button) installs exactly the versions above and applies the tiny3d patch. Upstream's script takes the latest of both, without the patch. Update the two commits at the top of the script whenever the submodules move.
+
+After pulling this on an existing clone, take the old patch off first, because it blocks the submodule update:
+
+```
+git -C vendored/tiny3d checkout -- tools/gltf_importer/src/parser/materialParser.cpp
+git submodule sync
+git submodule update --init --recursive
+git -C vendored/tiny3d apply ../../patches/tiny3d.patch
+```
+
+Then rebuild and reinstall RDK and tiny3d into the SDK, and rebuild the editor.
+
+Unit tests: 34 of 35 pass, as before the merge. "bit-fields are skipped with a warning" fails because the test looks for `[WRN] Bit-fields`, but the logger puts a timestamp between the two. The warning itself is logged.
 
 ## Known limits, compatibility and how to verify
 
