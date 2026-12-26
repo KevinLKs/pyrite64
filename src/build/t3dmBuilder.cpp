@@ -72,7 +72,6 @@ namespace
     f->write<uint32_t>(0); // set later
     f->write<uint32_t>(getDrawFlags(mat));
 
-    int placeholders = 0;
     // Drop any placeholder past the runtime slot limit so it is built as a static texture
     // rather than one that references an unregistered slot, which corrupts memory at runtime.
     auto writeTex = [&](const Project::Assets::MaterialTex &tex) {
@@ -82,7 +81,6 @@ namespace
         Utils::Logger::log("Model exceeds " + std::to_string(Project::Assets::MaterialTex::MAX_PLACEHOLDERS)
           + " texture placeholders, the extra one was disabled", Utils::Logger::LEVEL_ERROR);
       } else if(isPlaceholder) {
-        ++placeholders;
         ++phSlotCount;
       }
       Utils::BinaryFile subFile{};
@@ -97,10 +95,6 @@ namespace
     if(mat.tex1.set.value) {
       flags |= P64::Renderer::Material::FLAG_TEX1;
       writeTex(mat.tex1);
-    }
-
-    if(placeholders == 2) {
-      flags |= P64::Renderer::Material::FLAG_DUAL_PH;
     }
 
     if(mat.ccSet.value) {
@@ -188,8 +182,7 @@ namespace
     if(mat.zmodeSet.value) {
       flags |= P64::Renderer::Material::FLAG_ZMODE;
       flags |= P64::Renderer::Material::FLAG_OVERRIDE;
-      flags |= (mat.zmode.value & 0b01) << 23; // depth read  (Material::getZRead)
-      flags |= ((mat.zmode.value >> 1) & 1) << 24; // depth write (Material::getZWrite)
+      flags |= (mat.zmode.value & 0b11) << 23; // bit 0 = read (getZRead), bit 1 = write (getZWrite)
     }
     if(mat.perspSet.value) {
       flags |= P64::Renderer::Material::FLAG_PERSP;

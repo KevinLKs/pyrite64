@@ -453,8 +453,6 @@ bool Editor::ModelEditor::draw(ImGuiID defDockId)
   preview->setHighlightMaterial(hoveredMat.empty() ? pinnedMat : hoveredMat);
 
   // Assign placeholder slot indices, capped at the runtime slot limit.
-  // Fork change (2026-10-18): materials is an unordered_map, so numbering in iteration order
-  // could reshuffle slots (e.g. swap eye/mouth) just by opening the editor.
   // Fork change (2026-12-17): game code addresses a texture by its slot number, so a valid number
   // never changes. Only a new texture (-1) or a duplicate gets a number: the lowest free one,
   // in a stable order (material name, then tile). Gaps are fine, see MaterialInstance::build.

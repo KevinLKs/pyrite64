@@ -1,5 +1,5 @@
 diff --git a/tools/gltf_importer/src/parser/materialParser.cpp b/tools/gltf_importer/src/parser/materialParser.cpp
-index f41b466..94f22e9 100644
+index 81b5e66..9e09b4a 100644
 --- a/tools/gltf_importer/src/parser/materialParser.cpp
 +++ b/tools/gltf_importer/src/parser/materialParser.cpp
 @@ -10,6 +10,12 @@

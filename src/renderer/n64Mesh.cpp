@@ -149,16 +149,17 @@ void Renderer::N64Mesh::draw(
 
       auto resolveTex = [&](Project::Assets::MaterialTex &tex, int texBinding)
       {
-        const auto slotIdx = (uint32_t)tex.dynPlaceholder.value; // read first, 'tex' may be replaced below
+        const auto slotIdx = (size_t)tex.dynPlaceholder.value; // read first, 'tex' may be replaced below
+        const bool slotValid = slotIdx < ref.matInstance->texSlots.size();
         if (tex.set.value) {
-          if(tex.dynType.value == tex.DYN_TYPE_FULL && slotIdx < 8) {
+          if(tex.dynType.value == tex.DYN_TYPE_FULL && slotValid) {
             tex = ref.matInstance->texSlots[slotIdx];
           }
-          else if(tex.dynType.value == tex.DYN_TYPE_TILE && slotIdx < 8) {
+          else if(tex.dynType.value == tex.DYN_TYPE_TILE && slotValid) {
             tex.offset = ref.matInstance->texSlots[slotIdx].offset;
           }
         }
-        if (tex.set.value) {
+        if (tex.set.value) { // a replaced slot can be empty
           auto texEntry = ctx.project->getAssets().getEntryByUUID(tex.texUUID.value);
           if (texEntry && texEntry->texture) {
             part.texBindings[texBinding].texture = texEntry->texture->getGPUTex();

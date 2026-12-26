@@ -84,6 +84,11 @@ void main()
   gl_Position.z += material.depthOffset * gl_Position.w;
   posScreen = gl_Position.xy / gl_Position.w;
 
+  // fixed-Z (prim-depth source)
+  if((material.modes.y & G_ZS_PRIM) != 0) {
+    gl_Position.z = (material.primLodDepth.z * 2.0 - 1.0) * gl_Position.w;
+  }
+
   cc_shade = inColor;
 
   //vec4 lightTotal = vec4(linearToGamma(material.ambientColor.rgb), 0.0);
@@ -131,7 +136,7 @@ void main()
   // cc_shade.rgb = norm * 0.5 + 0.5; // TEST
   cc_shade_flat = cc_shade;
 
-  vec2 texSize = material.high.xy - material.low.xy + 1;
+  vec2 texSize = material.vertexFxArgs;
 
   float screenAspect = screenSize.y / screenSize.x;
   screenAspect = 1.0 / screenAspect;

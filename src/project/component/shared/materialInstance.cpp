@@ -120,9 +120,9 @@ void Project::Component::Shared::MaterialInstance::validateWithModel(const Asset
 {
   // Fork change (2026-10-18): the runtime material reads the instance slot named by its own
   // dynPlaceholder index (tile.phIndex), so each instance slot is placed at that index instead of
-  // being counted in unordered_map iteration order (which could swap e.g. eye and mouth slots).
+  // being counted in material order (which could swap e.g. eye and mouth slots).
   // An out-of-range or already used index falls back to the next free slot.
-  std::array<bool, 8> used{};
+  std::array<bool, Assets::MaterialTex::MAX_PLACEHOLDERS> used{};
   auto handleTex = [&](const Assets::MaterialTex &t, int tileIdx)
   {
     if(!t.dynType.value)return;
