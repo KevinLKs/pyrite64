@@ -381,7 +381,7 @@ git -C vendored/tiny3d apply ../../patches/tiny3d.patch
 
 Then rebuild and reinstall RDK and tiny3d into the SDK, and rebuild the editor.
 
-Unit tests: 34 of 35 pass, as before the merge. "bit-fields are skipped with a warning" fails because the test looks for `[WRN] Bit-fields`, but the logger puts a timestamp between the two. The warning itself is logged.
+Unit tests: 34 of 35 pass, as before the merge. "bit-fields are skipped with a warning" fails because the test looks for `[WRN] Bit-fields`, but the logger puts a timestamp between the two. The warning itself is logged. (Test fixed 2026-12-27: it now checks the level and the message separately, 35 of 35 pass.)
 
 ## 29. Mirrored and repeated textures that clamp (2026-12-27)
 

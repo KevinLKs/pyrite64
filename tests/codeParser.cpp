@@ -70,6 +70,16 @@ namespace
   bool logContains(const std::string &text) {
     return Utils::Logger::getLog().find(text) != std::string::npos;
   }
+
+  // The logger puts a timestamp between the level and the message, so check the start of the message's line.
+  bool logHasWarning(const std::string &text) {
+    auto log = Utils::Logger::getLog();
+    auto pos = log.find(text);
+    if(pos == std::string::npos)return false;
+    auto lineBreak = log.rfind('\n', pos);
+    auto lineStart = lineBreak == std::string::npos ? 0 : lineBreak + 1;
+    return log.compare(lineStart, 5, "[WRN]") == 0;
+  }
 }
 
 TEST_SUITE("parseDataStruct")
@@ -361,7 +371,7 @@ TEST_SUITE("parseScriptData")
       namespace P64::Script::C1 { P64_DATA_TYPE(PlayerData); }
     )");
     CHECK(fieldNames(s) == std::vector<std::string>{"a"});
-    CHECK(logContains("[WRN] Bit-fields"));
+    CHECK(logHasWarning("Bit-fields"));
   }
 
   TEST_CASE("base classes are rejected with a warning")
