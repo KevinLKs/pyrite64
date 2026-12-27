@@ -4,6 +4,8 @@
 */
 #include "material.h"
 
+#include <algorithm>
+
 #include "../../utils/json.h"
 #include "../../utils/jsonBuilder.h"
 #include "../project.h"
@@ -195,9 +197,16 @@ void Project::Assets::Material::fromT3D(::Project::AssetManager &assets, const T
 
     tex.offset.value = {mat.s.low, mat.t.low};
     tex.scale.value = {mat.s.shift, mat.t.shift};
+    // A clamped axis can still cover several copies of the image before it clamps, e.g. low 0 / high 63
+    // with mirror on a 32 px image. (Poke64 fork, see FORK_CHANGES.md section 29)
+    auto getRepeat = [](const T3DM::TileParam &axis, uint32_t imgSize) -> float {
+      if(!axis.clamp)return REPEAT_INFINITE;
+      if(imgSize == 0 || (imgSize & (imgSize - 1)) != 0)return 1.0f; // RDP can only repeat power-of-two sizes
+      return std::max(1.0f, (axis.high - axis.low + 1.0f) / (float)imgSize);
+    };
     tex.repeat.value = {
-      mat.s.clamp ? 1.0f : REPEAT_INFINITE,
-      mat.t.clamp ? 1.0f : REPEAT_INFINITE
+      getRepeat(mat.s, mat.texWidth),
+      getRepeat(mat.t, mat.texHeight)
     };
     tex.mirrorS.value = mat.s.mirror;
     tex.mirrorT.value = mat.t.mirror;

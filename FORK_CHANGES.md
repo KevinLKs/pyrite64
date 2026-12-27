@@ -383,6 +383,14 @@ Then rebuild and reinstall RDK and tiny3d into the SDK, and rebuild the editor.
 
 Unit tests: 34 of 35 pass, as before the merge. "bit-fields are skipped with a warning" fails because the test looks for `[WRN] Bit-fields`, but the logger puts a timestamp between the two. The warning itself is logged.
 
+## 29. Mirrored and repeated textures that clamp (2026-12-27)
+
+`src/project/assets/material.cpp`, `Material::fromT3D()`: a Fast64 texture axis with Clamp on always got 1 repeat, whatever its low/high said. A 32 px image with Mirror, Clamp and high 63 (the image plus its mirrored copy) lost the mirrored half, and the last pixel column was smeared over that part of the model. Seen on one side of Squirtle's shell in Poke64.
+
+The repeat is now `(high - low + 1) / image size`, never below 1. It stays 1 for images that are not a power of two on that axis, which the RDP cannot repeat. Axes without Clamp still repeat forever. The model editor and viewport use the same value.
+
+Only materials without an override in the model's `.conf` change. In Poke64 that was 44 models (43 Pokemon and one map), checked byte by byte: only repeat values moved, and eight were compared in ares. Built `.t3dm` files are reused, so move the affected ones out of the project's `filesystem/` before building.
+
 ## Known limits, compatibility and how to verify
 
 Project files written by this fork are the same format as upstream's, so a project can move between the two editors. The fork does not change the scene or prefab format, file migration, or the N64 engine.
