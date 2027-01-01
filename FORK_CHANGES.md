@@ -1,6 +1,6 @@
 # Pyrite64 Fork: Change Notes
 
-Last updated 2026-12-25.
+Last updated 2027-01-01.
 
 ## Overview
 
@@ -290,7 +290,7 @@ Editor-only: no N64 engine or file format changes.
 
 ## 22. The tiny3d edit is kept as a patch (2026-12-17)
 
-`vendored/tiny3d` is a submodule that points at the original repo, so the texture lookup edit in `materialParser.cpp` (the `findTexture()` change described above) can't be committed here directly. It is saved as `patches/tiny3d.patch`, made against tiny3d `2f509c4`. After a fresh clone, and before building, run from the repo root:
+`vendored/tiny3d` is a submodule that points at the original repo, so the texture lookup edit in `materialParser.cpp` (the `findTexture()` change described above) can't be committed here directly. It is saved as `patches/tiny3d.patch`, made against tiny3d `62977c0`. After a fresh clone, and before building, run from the repo root:
 
 ```
 git submodule update --init --recursive
@@ -390,6 +390,16 @@ Unit tests: 34 of 35 pass, as before the merge. "bit-fields are skipped with a w
 The repeat is now `(high - low + 1) / image size`, never below 1. It stays 1 for images that are not a power of two on that axis, which the RDP cannot repeat. Axes without Clamp still repeat forever. The model editor and viewport use the same value.
 
 Only materials without an override in the model's `.conf` change. In Poke64 that was 44 models (43 Pokemon and one map), checked byte by byte: only repeat values moved, and eight were compared in ares. Built `.t3dm` files are reused, so move the affected ones out of the project's `filesystem/` before building.
+
+## 30. tiny3d update (2027-01-01)
+
+Merged upstream `main` up to `2ddf001`, which only moves tiny3d from `2f509c4` to `62977c0ee9a93e98987c98c53e6fa3827d8d5511`. RDK stays at the version in section 28. `patches/tiny3d.patch` applied unchanged and was saved again; the pinned commit in `data/scripts/mingw_create_env.sh` moved with it.
+
+New from tiny3d: a fix for light colors overflowing when several lights add up, a cleanup of the RSP triangle code, a fix for Fast64 materials exported from Blender 5, and no more crash on glTF files with empty buffers.
+
+Checked: the editor builds, 35 of 35 unit tests pass, the N64 engine compiles against the new tiny3d, and the old and new `gltf_to_t3d` give byte-identical output for 144 Poke64 models (all world and battle models plus a sample of the rest), so built models do not need converting again. Not checked yet: lighting and triangle drawing in a ROM.
+
+After pulling this on an existing clone, follow the submodule steps in section 28, then rebuild and reinstall tiny3d into the SDK and rebuild the editor. The installed SDK must match the submodule, also when switching back to an older branch.
 
 ## Known limits, compatibility and how to verify
 

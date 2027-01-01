@@ -10,7 +10,7 @@ workpath="/pyrite64-tmp"
 
 # Fork: fixed versions, matching the submodules in vendored/. Update them together.
 rdkCommit="39d0d6096130836a65710da6730290701d060272"
-tiny3dCommit="2f509c470d7c031cd0f433fbe76806372432acf8"
+tiny3dCommit="62977c0ee9a93e98987c98c53e6fa3827d8d5511"
 tiny3dPatch="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/patches/tiny3d.patch"
 
 if [ ! -f "$tiny3dPatch" ]; then
