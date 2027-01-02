@@ -397,9 +397,9 @@ Merged upstream `main` up to `2ddf001`, which only moves tiny3d from `2f509c4` t
 
 New from tiny3d: a fix for light colors overflowing when several lights add up, a cleanup of the RSP triangle code, a fix for Fast64 materials exported from Blender 5, and no more crash on glTF files with empty buffers.
 
-Checked: the editor builds, 35 of 35 unit tests pass, the N64 engine compiles against the new tiny3d, and the old and new `gltf_to_t3d` give byte-identical output for 144 Poke64 models (all world and battle models plus a sample of the rest), so built models do not need converting again. Not checked yet: lighting and triangle drawing in a ROM.
+Checked: the editor builds, 35 of 35 unit tests pass, the N64 engine compiles against the new tiny3d, and the old and new `gltf_to_t3d` give byte-identical output for 144 Poke64 models (all world and battle models plus a sample of the rest), so built models do not need converting again. In ares, a Poke64 ROM built with each version looked the same: Pallet, Route 2, Celadon and Mt. Moon (at most 0.3% of pixels changed when standing still) and two battle arenas, with the same frame rate and RSP/RDP times.
 
-After pulling this on an existing clone, follow the submodule steps in section 28, then rebuild and reinstall tiny3d into the SDK and rebuild the editor. The installed SDK must match the submodule, also when switching back to an older branch.
+After pulling this on an existing clone, follow the submodule steps in section 28, then rebuild and reinstall tiny3d into the SDK and rebuild the editor. The installed SDK must match the submodule, also when switching back to an older branch. The game's `.d` files do not list the tiny3d headers, so after changing tiny3d delete a project's compiled objects (`build/src`, `build/stadium_fx`, `engine/build`) before building its ROM.
 
 ## Known limits, compatibility and how to verify
 
